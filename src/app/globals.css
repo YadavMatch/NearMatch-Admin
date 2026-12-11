@@ -1,13 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #09090b;
-  --bg-surface: #111114;
-  --bg-elevated: #17171c;
+  --bg-canvas: #06070a;
+  --bg-surface: #0d0f14;
+  --bg-elevated: #141821;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(209, 103, 74, 0.35);
   --accent: #d1674a;
-  --accent-soft: rgba(209, 103, 74, 0.14);
+  --accent-glow: rgba(209, 103, 74, 0.2);
+  --cyan-glow: rgba(56, 189, 248, 0.14);
 }
 
 html,
@@ -16,26 +17,87 @@ body {
   color: #f4f4f5;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
+/* Authentic dark telemetry grid with subtle animated ambient aura */
 .eng-grid {
+  background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(circle at 12% 0%, rgba(209, 103, 74, 0.12), transparent 36%),
-    radial-gradient(circle at 88% 8%, rgba(255, 255, 255, 0.04), transparent 28%),
-    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+    radial-gradient(circle at 14% 0%, rgba(209, 103, 74, 0.14), transparent 36%),
+    radial-gradient(circle at 86% 6%, rgba(56, 189, 248, 0.08), transparent 30%),
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+}
+
+/* Subtle horizontal telemetry scanline */
+@keyframes scanlineSweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.35;
+  }
+  85% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+
+.scanline-beam {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(209, 103, 74, 0.55), rgba(56, 189, 248, 0.45), transparent);
+  pointer-events: none;
+  z-index: 40;
+  animation: scanlineSweep 9s linear infinite;
+}
+
+@keyframes radarSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.radar-sweep {
+  animation: radarSpin 2.4s linear infinite;
+}
+
+@keyframes pulseWave {
+  0% {
+    stroke-dashoffset: 240;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.telemetry-wave {
+  stroke-dasharray: 240;
+  animation: pulseWave 3.2s linear infinite;
 }
 
 .eng-card {
-  background: rgba(17, 17, 20, 0.88);
+  position: relative;
+  background: linear-gradient(180deg, rgba(16, 19, 26, 0.88), rgba(11, 13, 18, 0.92));
   border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(12px);
-  transition: border-color 180ms ease, transform 180ms ease, background-color 180ms ease;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.75);
+  transition: border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
 }
 
 .eng-card:hover {
-  border-color: var(--border-strong);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(209, 103, 74, 0.12);
 }
 
 .tabular-nums {

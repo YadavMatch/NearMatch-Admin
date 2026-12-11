@@ -24,6 +24,12 @@ import {
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
+import {
+  AnimatedNumber,
+  LiveTelemetryStrip,
+  SecurityScoreGauge,
+  SpotlightCard,
+} from '@/components/motion-primitives';
 import type { AppConfigState, PortalSnapshot } from '@/lib/portal-data';
 import type { SecurityAuditReport } from '@/lib/security-agent';
 
@@ -331,10 +337,8 @@ export function PortalShell({
             </h1>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-mono text-zinc-500 hidden sm:inline">
-              Synced {formatDateTime(snapshot.generatedAt)}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <LiveTelemetryStrip />
             <button
               type="button"
               onClick={handleRefresh}
@@ -961,38 +965,42 @@ export function PortalShell({
             {activeTab === 'security' ? (
               <div className="space-y-6">
                 {/* Super Security Agent Command Banner */}
-                <div className="eng-card rounded-2xl p-6 lg:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                  <div className="flex items-start gap-4">
-                    <div className="h-12 w-12 rounded-2xl bg-[#d1674a]/15 border border-[#d1674a]/40 flex items-center justify-center text-[#d1674a] shrink-0">
-                      <ShieldCheck className={`h-6 w-6 ${scanning ? 'animate-pulse' : ''}`} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2.5">
-                        <h2 className="text-lg font-semibold text-zinc-50">
-                          NearMatch Super Security Agent
-                        </h2>
-                        <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-mono text-emerald-300">
-                          LIVE AUDITOR
-                        </span>
+                <SpotlightCard className="rounded-2xl p-6 lg:p-7">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                    <div className="flex items-center gap-5">
+                      <SecurityScoreGauge
+                        score={liveAudit ? liveAudit.score : 100}
+                        scanning={scanning}
+                      />
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h2 className="text-lg font-semibold text-zinc-50">
+                            NearMatch Super Security Agent
+                          </h2>
+                          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-mono text-emerald-300">
+                            {scanning ? 'SCANNING…' : 'LIVE AUDITOR'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 max-w-xl leading-relaxed">
+                          Audits Portal Owner Auth, Browser Secret Isolation, Live Postgres
+                          Row-Level Security &amp; Function Grants, Private Storage Buckets, Edge
+                          Function 401/Signature Enforcement, and Production Expo OTA Endpoints in
+                          one pass.
+                        </p>
                       </div>
-                      <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-                        Audits Portal Owner Auth, Browser Secret Isolation, Live Postgres Row-Level
-                        Security &amp; Function Grants, Private Storage Buckets, Edge Function
-                        401/Signature Enforcement, and Production Expo OTA Endpoints in one pass.
-                      </p>
                     </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    disabled={scanning}
-                    onClick={handleRunSecurityAudit}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#d1674a] px-5 py-3 text-sm font-semibold text-white hover:bg-[#dc7458] disabled:opacity-60 transition-colors shrink-0"
-                  >
-                    <Bot className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} />
-                    {scanning ? 'Running live security checks…' : 'Run Full Security Audit'}
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={handleRunSecurityAudit}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#d1674a] px-5 py-3 text-sm font-semibold text-white hover:bg-[#dc7458] disabled:opacity-60 transition-colors shrink-0"
+                    >
+                      <Bot className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} />
+                      {scanning ? 'Running live security checks…' : 'Run Full Security Audit'}
+                    </button>
+                  </div>
+                </SpotlightCard>
 
                 {auditError ? (
                   <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
@@ -1385,15 +1393,20 @@ function KpiCard({
   sub: string;
   icon?: ReactNode;
 }) {
+  const numericOnly = /^\d+$/.test(value);
   return (
-    <div className="eng-card rounded-2xl p-5 space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-zinc-400">{label}</span>
-        {icon}
+    <SpotlightCard className="rounded-2xl p-5">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-zinc-400">{label}</span>
+          {icon}
+        </div>
+        <div className="text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">
+          {numericOnly ? <AnimatedNumber value={Number(value)} /> : value}
+        </div>
+        <p className="text-xs text-zinc-500 leading-relaxed">{sub}</p>
       </div>
-      <div className="text-3xl font-semibold tracking-tight text-zinc-50 tabular-nums">{value}</div>
-      <p className="text-xs text-zinc-500 leading-relaxed">{sub}</p>
-    </div>
+    </SpotlightCard>
   );
 }
 

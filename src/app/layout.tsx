@@ -27,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
       <body className="min-h-screen font-sans eng-grid selection:bg-[#d1674a]/30 selection:text-white">
+        <div className="scanline-beam" aria-hidden="true" />
         {children}
       </body>
     </html>
