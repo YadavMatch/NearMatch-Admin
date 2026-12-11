@@ -1,5 +1,6 @@
 import { fetchAppStoreReviews, type AppStoreReviewsPayload } from '@/lib/appstore';
 import { fetchGitHubHistory, type ReleaseTimelinePayload } from '@/lib/github';
+import { type SecurityAuditReport, type SecurityCheckItem } from '@/lib/security-agent';
 import { getSupabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabase';
 
 export type SubscriberRow = {
@@ -50,12 +51,25 @@ export type ConfigHistoryEntry = {
   nextConfig: Record<string, unknown>;
 };
 
+export type SystemEventRow = {
+  id: string;
+  severity: 'error' | 'warning' | 'info';
+  source: 'mobile' | 'admin' | 'supabase' | 'appstore' | 'eas' | 'security';
+  title: string;
+  details: string;
+  resolved: boolean;
+  createdAt: string;
+  liveDetected?: boolean;
+};
+
 export type PortalSnapshot = {
   generatedAt: string;
   integrations: {
     supabaseAdmin: boolean;
     appConfigTableReady: boolean;
     subscriptionEventsTableReady: boolean;
+    systemEventsTableReady: boolean;
+    securityAuditsTableReady: boolean;
     appStoreApi: boolean;
     githubApi: boolean;
   };
@@ -70,9 +84,13 @@ export type PortalSnapshot = {
     churnedSubscribers30d: number;
     revenueInrTotal: number;
     openComplaints: number;
+    openErrors: number;
+    openWarnings: number;
   };
   subscribers: SubscriberRow[];
   complaints: ComplaintRow[];
+  systemEvents: SystemEventRow[];
+  securityAudits: SecurityAuditReport[];
   appConfig: AppConfigState;
   configHistory: ConfigHistoryEntry[];
   appStore: AppStoreReviewsPayload;
@@ -99,12 +117,69 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
     fetchGitHubHistory(),
   ]);
 
+  const liveDetectedEvents: SystemEventRow[] = [];
+  const nowIso = new Date().toISOString();
+
+  if (!isSupabaseAdminConfigured()) {
+    liveDetectedEvents.push({
+      id: 'live-supabase-admin-missing',
+      severity: 'error',
+      source: 'admin',
+      title: 'SUPABASE_SERVICE_ROLE_KEY not configured in .env.local',
+      details:
+        'Server-side queries for profiles, subscribers, complaints, and security inventory require SUPABASE_SERVICE_ROLE_KEY in .env.local.',
+      resolved: false,
+      createdAt: nowIso,
+      liveDetected: true,
+    });
+  }
+
+  if (!appStore.configured) {
+    liveDetectedEvents.push({
+      id: 'live-asc-not-configured',
+      severity: 'warning',
+      source: 'appstore',
+      title: 'App Store Connect API credentials not connected yet',
+      details:
+        'Add ASC_ISSUER_ID, ASC_KEY_ID, and ASC_PRIVATE_KEY_BASE64 in .env.local to stream live downloads, star ratings, and customer reviews.',
+      resolved: false,
+      createdAt: nowIso,
+      liveDetected: true,
+    });
+  } else if (appStore.error) {
+    liveDetectedEvents.push({
+      id: 'live-asc-error',
+      severity: 'error',
+      source: 'appstore',
+      title: 'App Store Connect API returned an error',
+      details: appStore.error,
+      resolved: false,
+      createdAt: nowIso,
+      liveDetected: true,
+    });
+  }
+
+  if (!releases.connected && releases.error) {
+    liveDetectedEvents.push({
+      id: 'live-github-warning',
+      severity: 'warning',
+      source: 'admin',
+      title: 'GitHub commit feed requires authentication',
+      details: releases.error,
+      resolved: false,
+      createdAt: nowIso,
+      liveDetected: true,
+    });
+  }
+
   const base: PortalSnapshot = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: nowIso,
     integrations: {
       supabaseAdmin: isSupabaseAdminConfigured(),
       appConfigTableReady: false,
       subscriptionEventsTableReady: false,
+      systemEventsTableReady: false,
+      securityAuditsTableReady: false,
       appStoreApi: appStore.configured,
       githubApi: releases.connected,
     },
@@ -119,201 +194,286 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       churnedSubscribers30d: 0,
       revenueInrTotal: 0,
       openComplaints: 0,
+      openErrors: 0,
+      openWarnings: 0,
     },
     subscribers: [],
     complaints: [],
+    systemEvents: liveDetectedEvents,
+    securityAudits: [],
     appConfig: DEFAULT_CONFIG,
     configHistory: [],
     appStore,
     releases,
   };
 
-  if (!admin) {
-    return base;
-  }
+  if (admin) {
+    const [
+      profilesRes,
+      matchesCountRes,
+      messagesCountRes,
+      entitlementsRes,
+      reportsRes,
+      configRes,
+      historyRes,
+      subEventsRes,
+      sysEventsRes,
+      secAuditsRes,
+    ] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('id, name, is_discoverable, verified, deleted_at, created_at')
+        .is('deleted_at', null),
+      admin.from('matches').select('id', { count: 'exact', head: true }),
+      admin.from('messages').select('id', { count: 'exact', head: true }),
+      admin
+        .from('entitlements')
+        .select('user_id, tier, expires_at, store, updated_at')
+        .order('updated_at', { ascending: false }),
+      admin.rpc('moderation_queue', { lim: 100 }),
+      admin.from('app_config').select('*').eq('id', 1).maybeSingle(),
+      admin
+        .from('app_config_history')
+        .select('id, change_summary, published_by, published_at, previous_config, next_config')
+        .order('published_at', { ascending: false })
+        .limit(20),
+      admin
+        .from('subscription_events')
+        .select('user_id, event_type, amount_inr, started_at, expires_at, created_at')
+        .order('created_at', { ascending: false })
+        .limit(500),
+      admin
+        .from('system_events')
+        .select('id, severity, source, title, details, resolved, created_at')
+        .order('created_at', { ascending: false })
+        .limit(100),
+      admin
+        .from('security_audits')
+        .select('id, score, passed_count, warning_count, critical_count, checks, triggered_by, created_at')
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ]);
 
-  const [
-    profilesRes,
-    matchesCountRes,
-    messagesCountRes,
-    entitlementsRes,
-    reportsRes,
-    configRes,
-    historyRes,
-    subEventsRes,
-  ] = await Promise.all([
-    admin
-      .from('profiles')
-      .select('id, name, is_discoverable, verified, deleted_at, created_at')
-      .is('deleted_at', null),
-    admin.from('matches').select('id', { count: 'exact', head: true }),
-    admin.from('messages').select('id', { count: 'exact', head: true }),
-    admin
-      .from('entitlements')
-      .select('user_id, tier, expires_at, store, updated_at')
-      .order('updated_at', { ascending: false }),
-    admin.rpc('moderation_queue', { lim: 100 }),
-    admin.from('app_config').select('*').eq('id', 1).maybeSingle(),
-    admin
-      .from('app_config_history')
-      .select('id, change_summary, published_by, published_at, previous_config, next_config')
-      .order('published_at', { ascending: false })
-      .limit(20),
-    admin
-      .from('subscription_events')
-      .select('user_id, event_type, amount_inr, started_at, expires_at, created_at')
-      .order('created_at', { ascending: false })
-      .limit(500),
-  ]);
-
-  const profiles = (profilesRes.data ?? []) as Array<{
-    id: string;
-    name: string;
-    is_discoverable: boolean;
-    verified: boolean;
-    deleted_at: string | null;
-    created_at: string;
-  }>;
-  const profileNameMap = new Map<string, string>();
-  for (const p of profiles) {
-    profileNameMap.set(p.id, p.name);
-  }
-
-  base.kpis.totalUsers = profiles.length;
-  base.kpis.discoverableUsers = profiles.filter((p) => p.is_discoverable).length;
-  base.kpis.verifiedUsers = profiles.filter((p) => p.verified).length;
-  base.kpis.totalMatches = matchesCountRes.count ?? 0;
-  base.kpis.totalMessages = messagesCountRes.count ?? 0;
-
-  const nowMs = Date.now();
-  const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
-
-  const revenueByUser = new Map<string, number>();
-  const startByUser = new Map<string, string>();
-  if (!subEventsRes.error && subEventsRes.data) {
-    base.integrations.subscriptionEventsTableReady = true;
-    const events = subEventsRes.data as Array<{
-      user_id: string;
-      event_type: string;
-      amount_inr: number | string;
-      started_at: string;
+    const profiles = (profilesRes.data ?? []) as Array<{
+      id: string;
+      name: string;
+      is_discoverable: boolean;
+      verified: boolean;
+      deleted_at: string | null;
       created_at: string;
     }>;
-    for (const ev of events) {
-      const amt = Number(ev.amount_inr || 0);
-      if (ev.event_type === 'started' || ev.event_type === 'renewed') {
-        base.kpis.revenueInrTotal += amt;
-        revenueByUser.set(ev.user_id, (revenueByUser.get(ev.user_id) ?? 0) + amt);
-      } else if (ev.event_type === 'refunded') {
-        base.kpis.revenueInrTotal -= amt;
-      }
-      if (!startByUser.has(ev.user_id) && ev.started_at) {
-        startByUser.set(ev.user_id, ev.started_at);
-      }
-      const createdMs = Date.parse(ev.created_at);
-      if (createdMs >= thirtyDaysAgoMs) {
-        if (ev.event_type === 'started') {
-          base.kpis.newSubscribers30d += 1;
-        } else if (ev.event_type === 'cancelled' || ev.event_type === 'expired') {
-          base.kpis.churnedSubscribers30d += 1;
+    const profileNameMap = new Map<string, string>();
+    for (const p of profiles) {
+      profileNameMap.set(p.id, p.name);
+    }
+
+    base.kpis.totalUsers = profiles.length;
+    base.kpis.discoverableUsers = profiles.filter((p) => p.is_discoverable).length;
+    base.kpis.verifiedUsers = profiles.filter((p) => p.verified).length;
+    base.kpis.totalMatches = matchesCountRes.count ?? 0;
+    base.kpis.totalMessages = messagesCountRes.count ?? 0;
+
+    const nowMs = Date.now();
+    const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+
+    const revenueByUser = new Map<string, number>();
+    const startByUser = new Map<string, string>();
+    if (!subEventsRes.error && subEventsRes.data) {
+      base.integrations.subscriptionEventsTableReady = true;
+      const events = subEventsRes.data as Array<{
+        user_id: string;
+        event_type: string;
+        amount_inr: number | string;
+        started_at: string;
+        created_at: string;
+      }>;
+      for (const ev of events) {
+        const amt = Number(ev.amount_inr || 0);
+        if (ev.event_type === 'started' || ev.event_type === 'renewed') {
+          base.kpis.revenueInrTotal += amt;
+          revenueByUser.set(ev.user_id, (revenueByUser.get(ev.user_id) ?? 0) + amt);
+        } else if (ev.event_type === 'refunded') {
+          base.kpis.revenueInrTotal -= amt;
+        }
+        if (!startByUser.has(ev.user_id) && ev.started_at) {
+          startByUser.set(ev.user_id, ev.started_at);
+        }
+        const createdMs = Date.parse(ev.created_at);
+        if (createdMs >= thirtyDaysAgoMs) {
+          if (ev.event_type === 'started') {
+            base.kpis.newSubscribers30d += 1;
+          } else if (ev.event_type === 'cancelled' || ev.event_type === 'expired') {
+            base.kpis.churnedSubscribers30d += 1;
+          }
         }
       }
     }
-  }
 
-  const entitlements = (entitlementsRes.data ?? []) as Array<{
-    user_id: string;
-    tier: 'free' | 'premium';
-    expires_at: string | null;
-    store: string | null;
-    updated_at: string;
-  }>;
-
-  base.subscribers = entitlements.map((e) => {
-    const expMs = e.expires_at ? Date.parse(e.expires_at) : null;
-    const isActive = e.tier === 'premium' && (expMs === null || expMs > nowMs);
-    const status: SubscriberRow['status'] =
-      e.tier === 'premium' ? (isActive ? 'active' : 'expired') : 'free';
-    if (isActive) {
-      base.kpis.activeSubscribers += 1;
-    }
-    return {
-      userId: e.user_id,
-      name: profileNameMap.get(e.user_id) ?? e.user_id.slice(0, 8),
-      tier: e.tier,
-      status,
-      store: e.store,
-      startedAt: startByUser.get(e.user_id) ?? e.updated_at,
-      expiresAt: e.expires_at,
-      updatedAt: e.updated_at,
-      revenueInr: revenueByUser.get(e.user_id) ?? 0,
-    };
-  });
-
-  if (!reportsRes.error && Array.isArray(reportsRes.data)) {
-    const rows = reportsRes.data as Array<{
-      id: string;
-      status: ComplaintRow['status'];
-      context: ComplaintRow['context'];
-      reason: string;
-      created_at: string;
-      reporter_id: string | null;
-      reported_id: string;
-      reported_times: number;
-      reported_is_visible: boolean;
+    const entitlements = (entitlementsRes.data ?? []) as Array<{
+      user_id: string;
+      tier: 'free' | 'premium';
+      expires_at: string | null;
+      store: string | null;
+      updated_at: string;
     }>;
-    base.complaints = rows.map((r) => ({
-      id: r.id,
-      status: r.status,
-      context: r.context,
-      reason: r.reason,
-      createdAt: r.created_at,
-      reporterId: r.reporter_id,
-      reporterName: r.reporter_id ? (profileNameMap.get(r.reporter_id) ?? r.reporter_id.slice(0, 8)) : 'Deleted user',
-      reportedId: r.reported_id,
-      reportedName: profileNameMap.get(r.reported_id) ?? r.reported_id.slice(0, 8),
-      reportedTimes: Number(r.reported_times ?? 1),
-      reportedIsVisible: Boolean(r.reported_is_visible),
-    }));
-    base.kpis.openComplaints = base.complaints.length;
-  }
 
-  if (!configRes.error && configRes.data) {
-    base.integrations.appConfigTableReady = true;
-    const cfg = configRes.data as Record<string, unknown>;
-    base.appConfig = {
-      welcomeHeadline: String(cfg.welcome_headline ?? DEFAULT_CONFIG.welcomeHeadline),
-      welcomeTagline: String(cfg.welcome_tagline ?? DEFAULT_CONFIG.welcomeTagline),
-      announcementBanner: String(cfg.announcement_banner ?? ''),
-      announcementActive: Boolean(cfg.announcement_active),
-      dailyLikeCap: Number(cfg.daily_like_cap ?? 6),
-      maintenanceMode: Boolean(cfg.maintenance_mode),
-      maintenanceMessage: String(cfg.maintenance_message ?? ''),
-      minSupportedVersion: String(cfg.min_supported_version ?? '1.0.0'),
-      updatedBy: String(cfg.updated_by ?? 'getsupport@nearmatch.in'),
-      updatedAt: String(cfg.updated_at ?? DEFAULT_CONFIG.updatedAt),
-    };
-  }
+    base.subscribers = entitlements.map((e) => {
+      const expMs = e.expires_at ? Date.parse(e.expires_at) : null;
+      const isActive = e.tier === 'premium' && (expMs === null || expMs > nowMs);
+      const status: SubscriberRow['status'] =
+        e.tier === 'premium' ? (isActive ? 'active' : 'expired') : 'free';
+      if (isActive) {
+        base.kpis.activeSubscribers += 1;
+      }
+      return {
+        userId: e.user_id,
+        name: profileNameMap.get(e.user_id) ?? e.user_id.slice(0, 8),
+        tier: e.tier,
+        status,
+        store: e.store,
+        startedAt: startByUser.get(e.user_id) ?? e.updated_at,
+        expiresAt: e.expires_at,
+        updatedAt: e.updated_at,
+        revenueInr: revenueByUser.get(e.user_id) ?? 0,
+      };
+    });
 
-  if (!historyRes.error && Array.isArray(historyRes.data)) {
-    base.configHistory = (
-      historyRes.data as Array<{
+    if (!reportsRes.error && Array.isArray(reportsRes.data)) {
+      const rows = reportsRes.data as Array<{
         id: string;
-        change_summary: string;
-        published_by: string;
-        published_at: string;
-        previous_config: Record<string, unknown>;
-        next_config: Record<string, unknown>;
-      }>
-    ).map((h) => ({
-      id: h.id,
-      changeSummary: h.change_summary,
-      publishedBy: h.published_by,
-      publishedAt: h.published_at,
-      previousConfig: h.previous_config ?? {},
-      nextConfig: h.next_config ?? {},
-    }));
+        status: ComplaintRow['status'];
+        context: ComplaintRow['context'];
+        reason: string;
+        created_at: string;
+        reporter_id: string | null;
+        reported_id: string;
+        reported_times: number;
+        reported_is_visible: boolean;
+      }>;
+      base.complaints = rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        context: r.context,
+        reason: r.reason,
+        createdAt: r.created_at,
+        reporterId: r.reporter_id,
+        reporterName: r.reporter_id
+          ? (profileNameMap.get(r.reporter_id) ?? r.reporter_id.slice(0, 8))
+          : 'Deleted user',
+        reportedId: r.reported_id,
+        reportedName: profileNameMap.get(r.reported_id) ?? r.reported_id.slice(0, 8),
+        reportedTimes: Number(r.reported_times ?? 1),
+        reportedIsVisible: Boolean(r.reported_is_visible),
+      }));
+      base.kpis.openComplaints = base.complaints.length;
+    }
+
+    if (!configRes.error && configRes.data) {
+      base.integrations.appConfigTableReady = true;
+      const cfg = configRes.data as Record<string, unknown>;
+      base.appConfig = {
+        welcomeHeadline: String(cfg.welcome_headline ?? DEFAULT_CONFIG.welcomeHeadline),
+        welcomeTagline: String(cfg.welcome_tagline ?? DEFAULT_CONFIG.welcomeTagline),
+        announcementBanner: String(cfg.announcement_banner ?? ''),
+        announcementActive: Boolean(cfg.announcement_active),
+        dailyLikeCap: Number(cfg.daily_like_cap ?? 6),
+        maintenanceMode: Boolean(cfg.maintenance_mode),
+        maintenanceMessage: String(cfg.maintenance_message ?? ''),
+        minSupportedVersion: String(cfg.min_supported_version ?? '1.0.0'),
+        updatedBy: String(cfg.updated_by ?? 'getsupport@nearmatch.in'),
+        updatedAt: String(cfg.updated_at ?? DEFAULT_CONFIG.updatedAt),
+      };
+    } else {
+      liveDetectedEvents.push({
+        id: 'live-0017-not-applied',
+        severity: 'warning',
+        source: 'supabase',
+        title: 'Migration 0017 (Admin Portal Tables) not applied yet',
+        details:
+          'Apply supabase/0017_admin_portal_tables.sql in Supabase SQL Editor to enable 1-click Remote Config, persistent Errors & Warnings logging, and Super Security Agent audit history.',
+        resolved: false,
+        createdAt: nowIso,
+        liveDetected: true,
+      });
+    }
+
+    if (!historyRes.error && Array.isArray(historyRes.data)) {
+      base.configHistory = (
+        historyRes.data as Array<{
+          id: string;
+          change_summary: string;
+          published_by: string;
+          published_at: string;
+          previous_config: Record<string, unknown>;
+          next_config: Record<string, unknown>;
+        }>
+      ).map((h) => ({
+        id: h.id,
+        changeSummary: h.change_summary,
+        publishedBy: h.published_by,
+        publishedAt: h.published_at,
+        previousConfig: h.previous_config ?? {},
+        nextConfig: h.next_config ?? {},
+      }));
+    }
+
+    if (!sysEventsRes.error && Array.isArray(sysEventsRes.data)) {
+      base.integrations.systemEventsTableReady = true;
+      const dbEvents: SystemEventRow[] = (
+        sysEventsRes.data as Array<{
+          id: string;
+          severity: SystemEventRow['severity'];
+          source: SystemEventRow['source'];
+          title: string;
+          details: string;
+          resolved: boolean;
+          created_at: string;
+        }>
+      ).map((ev) => ({
+        id: ev.id,
+        severity: ev.severity,
+        source: ev.source,
+        title: ev.title,
+        details: ev.details,
+        resolved: Boolean(ev.resolved),
+        createdAt: ev.created_at,
+      }));
+      base.systemEvents = [...liveDetectedEvents, ...dbEvents];
+    }
+
+    if (!secAuditsRes.error && Array.isArray(secAuditsRes.data)) {
+      base.integrations.securityAuditsTableReady = true;
+      base.securityAudits = (
+        secAuditsRes.data as Array<{
+          id: string;
+          score: number;
+          passed_count: number;
+          warning_count: number;
+          critical_count: number;
+          checks: SecurityCheckItem[];
+          triggered_by: string;
+          created_at: string;
+        }>
+      ).map((a) => ({
+        id: a.id,
+        runAt: a.created_at,
+        triggeredBy: a.triggered_by,
+        score: Number(a.score ?? 0),
+        passedCount: Number(a.passed_count ?? 0),
+        warningCount: Number(a.warning_count ?? 0),
+        criticalCount: Number(a.critical_count ?? 0),
+        checks: Array.isArray(a.checks) ? a.checks : [],
+        persisted: true,
+      }));
+    }
   }
+
+  base.kpis.openErrors = base.systemEvents.filter(
+    (e) => !e.resolved && e.severity === 'error',
+  ).length;
+  base.kpis.openWarnings = base.systemEvents.filter(
+    (e) => !e.resolved && e.severity === 'warning',
+  ).length;
 
   return base;
 }

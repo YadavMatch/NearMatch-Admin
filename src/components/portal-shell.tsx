@@ -3,7 +3,9 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  AlertOctagon,
   AlertTriangle,
+  Bot,
   CheckCircle2,
   CreditCard,
   ExternalLink,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Rocket,
   ShieldAlert,
+  ShieldCheck,
   Star,
   Users,
 } from 'lucide-react';
@@ -22,14 +25,25 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
 import type { AppConfigState, PortalSnapshot } from '@/lib/portal-data';
+import type { SecurityAuditReport } from '@/lib/security-agent';
 
-type NavKey = 'overview' | 'subscribers' | 'reviews' | 'complaints' | 'deploy' | 'releases';
+type NavKey =
+  | 'overview'
+  | 'subscribers'
+  | 'reviews'
+  | 'complaints'
+  | 'errors'
+  | 'security'
+  | 'deploy'
+  | 'releases';
 
 const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: ReactNode }> = [
   { key: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
   { key: 'subscribers', label: 'Subscribers & Revenue', icon: <CreditCard className="h-4 w-4" /> },
   { key: 'reviews', label: 'Downloads & Reviews', icon: <Star className="h-4 w-4" /> },
   { key: 'complaints', label: 'Complaints Queue', icon: <ShieldAlert className="h-4 w-4" /> },
+  { key: 'errors', label: 'Errors & Warnings', icon: <AlertOctagon className="h-4 w-4" /> },
+  { key: 'security', label: 'Super Security Agent', icon: <Bot className="h-4 w-4" /> },
   { key: 'deploy', label: '1-Click Live Updates', icon: <Rocket className="h-4 w-4" /> },
   { key: 'releases', label: 'Past & New History', icon: <History className="h-4 w-4" /> },
 ];
@@ -84,6 +98,18 @@ export function PortalShell({
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
   const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
 
+  // Errors & Warnings filter + actions
+  const [eventFilter, setEventFilter] = useState<'all' | 'error' | 'warning' | 'resolved'>('all');
+  const [busyEventId, setBusyEventId] = useState<string | null>(null);
+  const [eventFeedback, setEventFeedback] = useState<string | null>(null);
+
+  // Super Security Agent live scan state
+  const [scanning, setScanning] = useState(false);
+  const [liveAudit, setLiveAudit] = useState<SecurityAuditReport | null>(
+    snapshot.securityAudits[0] ?? null,
+  );
+  const [auditError, setAuditError] = useState<string | null>(null);
+
   // 1-Click Live Config form
   const [draftConfig, setDraftConfig] = useState<AppConfigState>(snapshot.appConfig);
   const [changeSummary, setChangeSummary] = useState('');
@@ -95,7 +121,14 @@ export function PortalShell({
     return snapshot.subscribers.filter((s) => s.status === subFilter);
   }, [snapshot.subscribers, subFilter]);
 
+  const filteredEvents = useMemo(() => {
+    if (eventFilter === 'all') return snapshot.systemEvents.filter((e) => !e.resolved);
+    if (eventFilter === 'resolved') return snapshot.systemEvents.filter((e) => e.resolved);
+    return snapshot.systemEvents.filter((e) => !e.resolved && e.severity === eventFilter);
+  }, [snapshot.systemEvents, eventFilter]);
+
   const latestCommit = snapshot.releases.commits[0] ?? null;
+  const openAlertsTotal = snapshot.kpis.openErrors + snapshot.kpis.openWarnings;
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -130,6 +163,47 @@ export function PortalShell({
     router.refresh();
   }
 
+  async function handleResolveEvent(eventId: string) {
+    setBusyEventId(eventId);
+    setEventFeedback(null);
+    const res = await fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', eventId }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    setBusyEventId(null);
+    if (!res.ok) {
+      setEventFeedback(data.error || 'Could not resolve event.');
+      return;
+    }
+    setEventFeedback('Incident resolved.');
+    router.refresh();
+  }
+
+  async function handleRunSecurityAudit() {
+    setScanning(true);
+    setAuditError(null);
+    try {
+      const res = await fetch('/api/security-audit', { method: 'POST' });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        report?: SecurityAuditReport;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        setAuditError(data.error || 'Security audit failed to execute.');
+      } else {
+        setLiveAudit(data.report);
+        router.refresh();
+      }
+    } catch {
+      setAuditError('Network error while running Super Security Agent.');
+    } finally {
+      setScanning(false);
+    }
+  }
+
   async function handlePublishConfig(e: FormEvent) {
     e.preventDefault();
     setDeployBusy(true);
@@ -161,17 +235,15 @@ export function PortalShell({
       {/* Left Engineering Rail */}
       <aside className="lg:w-72 lg:shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-800/80 bg-[#0b0b0e]/90 backdrop-blur-xl p-6 flex flex-col justify-between gap-8">
         <div className="space-y-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-[#d1674a]/15 border border-[#d1674a]/40 flex items-center justify-center font-mono text-sm font-bold text-[#d1674a]">
-                NM
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-[#d1674a]/15 border border-[#d1674a]/40 flex items-center justify-center font-mono text-sm font-bold text-[#d1674a]">
+              NM
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-zinc-100 tracking-tight">
+                NearMatch Admin
               </div>
-              <div>
-                <div className="text-sm font-semibold text-zinc-100 tracking-tight">
-                  NearMatch Admin
-                </div>
-                <div className="text-[11px] font-mono text-zinc-500">Command Portal · v0.1</div>
-              </div>
+              <div className="text-[11px] font-mono text-zinc-500">Command Portal · v0.2</div>
             </div>
           </div>
 
@@ -203,6 +275,17 @@ export function PortalShell({
                   {item.key === 'complaints' && snapshot.kpis.openComplaints > 0 ? (
                     <span className="relative z-10 rounded-full bg-[#d1674a]/20 border border-[#d1674a]/40 px-2 py-0.5 text-[11px] font-mono text-[#e88c72] tabular-nums">
                       {snapshot.kpis.openComplaints}
+                    </span>
+                  ) : null}
+                  {item.key === 'errors' && openAlertsTotal > 0 ? (
+                    <span
+                      className={`relative z-10 rounded-full px-2 py-0.5 text-[11px] font-mono tabular-nums ${
+                        snapshot.kpis.openErrors > 0
+                          ? 'bg-red-500/20 border border-red-500/40 text-red-300'
+                          : 'bg-amber-500/20 border border-amber-500/40 text-amber-300'
+                      }`}
+                    >
+                      {openAlertsTotal}
                     </span>
                   ) : null}
                 </button>
@@ -274,7 +357,6 @@ export function PortalShell({
           >
             {activeTab === 'overview' ? (
               <>
-                {/* 4 Spacious Executive KPI Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                   <KpiCard
                     label="Registered Profiles"
@@ -299,18 +381,13 @@ export function PortalShell({
                     icon={<Activity className="h-4 w-4 text-sky-400" />}
                   />
                   <KpiCard
-                    label="Open Complaints"
-                    value={String(snapshot.kpis.openComplaints)}
-                    sub={
-                      snapshot.kpis.openComplaints === 0
-                        ? 'Moderation queue is clear'
-                        : 'Requires owner review'
-                    }
-                    icon={<ShieldAlert className="h-4 w-4 text-amber-400" />}
+                    label="Alerts & Complaints"
+                    value={`${snapshot.kpis.openErrors}E · ${snapshot.kpis.openWarnings}W`}
+                    sub={`${snapshot.kpis.openComplaints} open safety complaints`}
+                    icon={<AlertOctagon className="h-4 w-4 text-amber-400" />}
                   />
                 </div>
 
-                {/* Last Shipped Update vs Integration Health */}
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   <div className="lg:col-span-2 eng-card rounded-2xl p-6 space-y-5">
                     <div className="flex items-center justify-between">
@@ -357,25 +434,33 @@ export function PortalShell({
                       </div>
                     ) : (
                       <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 text-xs text-zinc-400">
-                        {snapshot.releases.error || 'Connect GITHUB_TOKEN to stream private repo commits.'}
+                        {snapshot.releases.error ||
+                          'Connect GITHUB_TOKEN to stream private repo commits.'}
                       </div>
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                      <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 p-4">
-                        <p className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-                          App Store Rating
-                        </p>
-                        <p className="text-xl font-semibold text-zinc-100 mt-1 tabular-nums">
-                          {snapshot.appStore.averageRating !== null
-                            ? `${snapshot.appStore.averageRating} ★`
-                            : 'Connect ASC API'}
-                        </p>
-                        <p className="text-xs text-zinc-500 mt-1">
-                          {snapshot.appStore.configured
-                            ? `${snapshot.appStore.totalReviews} customer reviews`
-                            : 'Add ASC .p8 key in .env.local for live downloads & ratings'}
-                        </p>
+                      <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 p-4 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                            Super Security Agent
+                          </p>
+                          <p className="text-xl font-semibold text-zinc-100 mt-1 tabular-nums">
+                            {liveAudit ? `${liveAudit.score}/100` : 'Ready to Scan'}
+                          </p>
+                          <p className="text-xs text-zinc-500 mt-1">
+                            {liveAudit
+                              ? `${liveAudit.passedCount} pass · ${liveAudit.warningCount} warn · ${liveAudit.criticalCount} critical`
+                              : 'Inspects portal, RLS, storage, edge & OTA'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('security')}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 shrink-0"
+                        >
+                          Open Agent
+                        </button>
                       </div>
 
                       <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/50 p-4">
@@ -395,14 +480,15 @@ export function PortalShell({
                     </div>
                   </div>
 
-                  {/* Integration Status Panel */}
                   <div className="eng-card rounded-2xl p-6 space-y-4">
                     <h2 className="text-sm font-semibold text-zinc-100">Connected Services</h2>
                     <div className="space-y-3">
                       <StatusRow
                         name="Supabase Admin (service_role)"
                         ready={snapshot.integrations.supabaseAdmin}
-                        detail={snapshot.integrations.supabaseAdmin ? 'Connected live' : 'Add key in .env.local'}
+                        detail={
+                          snapshot.integrations.supabaseAdmin ? 'Connected live' : 'Add key in .env.local'
+                        }
                       />
                       <StatusRow
                         name="Moderation Queue (0015)"
@@ -410,21 +496,30 @@ export function PortalShell({
                         detail="public.reports RPC active"
                       />
                       <StatusRow
-                        name="1-Click Remote Config (0017)"
-                        ready={snapshot.integrations.appConfigTableReady}
+                        name="Portal Tables & Security RPC (0017)"
+                        ready={
+                          snapshot.integrations.appConfigTableReady &&
+                          snapshot.integrations.securityAuditsTableReady
+                        }
                         detail={
-                          snapshot.integrations.appConfigTableReady ? 'Ready to publish' : 'Pending 0017 SQL'
+                          snapshot.integrations.appConfigTableReady
+                            ? 'Ready to publish & log'
+                            : 'Pending 0017 SQL'
                         }
                       />
                       <StatusRow
                         name="GitHub Release Feed"
                         ready={snapshot.integrations.githubApi}
-                        detail={snapshot.integrations.githubApi ? snapshot.releases.repo : 'Add GITHUB_TOKEN'}
+                        detail={
+                          snapshot.integrations.githubApi ? snapshot.releases.repo : 'Add GITHUB_TOKEN'
+                        }
                       />
                       <StatusRow
                         name="App Store Connect API"
                         ready={snapshot.integrations.appStoreApi}
-                        detail={snapshot.integrations.appStoreApi ? 'App ID 6840116941' : 'Phase 2 (.p8 key)'}
+                        detail={
+                          snapshot.integrations.appStoreApi ? 'App ID 6840116941' : 'Phase 2 (.p8 key)'
+                        }
                       />
                     </div>
                   </div>
@@ -556,12 +651,12 @@ export function PortalShell({
                           Connect App Store Connect API for Live Downloads, Ratings &amp; Reviews
                         </h2>
                         <p className="text-sm text-zinc-400 leading-relaxed max-w-2xl">
-                          This portal already includes a native ES256 App Store Connect client
-                          targeting App ID <code className="font-mono text-zinc-200">6840116941</code>.
-                          Add your App Store Connect Issuer ID, Key ID, and base64-encoded{' '}
+                          This portal includes a native ES256 App Store Connect client targeting App
+                          ID <code className="font-mono text-zinc-200">6840116941</code>. Add your
+                          Issuer ID, Key ID, and base64-encoded{' '}
                           <code className="font-mono text-zinc-200">.p8</code> key in{' '}
                           <code className="font-mono text-zinc-200">.env.local</code> to stream real
-                          App Store ratings, customer reviews, and download metrics with zero mock data.
+                          ratings, customer reviews, and download metrics with zero mock data.
                         </p>
                       </div>
                     </div>
@@ -613,7 +708,7 @@ export function PortalShell({
                     {snapshot.appStore.reviews.length === 0 ? (
                       <EmptyPanel
                         title="No reviews fetched yet"
-                        description="Reviews left on the India App Store will appear here automatically once your App Store Connect API credentials are configured and users start reviewing NearMatch."
+                        description="Reviews left on the India App Store will appear here automatically once your App Store Connect API credentials are configured."
                       />
                     ) : (
                       <div className="space-y-4">
@@ -732,6 +827,283 @@ export function PortalShell({
                       </div>
                     ))}
                   </div>
+                )}
+              </div>
+            ) : null}
+
+            {activeTab === 'errors' ? (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                  <KpiCard
+                    label="Active Errors"
+                    value={String(snapshot.kpis.openErrors)}
+                    sub="Critical runtime or config failures"
+                    icon={<AlertOctagon className="h-4 w-4 text-red-400" />}
+                  />
+                  <KpiCard
+                    label="Active Warnings"
+                    value={String(snapshot.kpis.openWarnings)}
+                    sub="Pending setup, limits, or advisories"
+                    icon={<AlertTriangle className="h-4 w-4 text-amber-400" />}
+                  />
+                  <KpiCard
+                    label="Telemetry Store"
+                    value={snapshot.integrations.systemEventsTableReady ? 'Active' : 'Pending 0017'}
+                    sub="Supabase public.system_events log"
+                    icon={<Activity className="h-4 w-4 text-emerald-400" />}
+                  />
+                </div>
+
+                <div className="eng-card rounded-2xl p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div>
+                      <h2 className="text-base font-semibold text-zinc-100">
+                        Errors &amp; Warnings Console
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Combines live auto-detected infrastructure issues with persisted mobile &amp;
+                        backend events
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950/80 p-1 gap-1">
+                      {(['all', 'error', 'warning', 'resolved'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setEventFilter(f)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
+                            eventFilter === f
+                              ? 'bg-zinc-800 text-white'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {eventFeedback ? (
+                    <div className="rounded-xl border border-zinc-700 bg-zinc-900/90 px-4 py-3 text-xs text-zinc-200">
+                      {eventFeedback}
+                    </div>
+                  ) : null}
+
+                  {filteredEvents.length === 0 ? (
+                    <EmptyPanel
+                      title="All clear — zero matching errors or warnings"
+                      description="Runtime errors, config warnings, and backend incidents will surface here automatically."
+                    />
+                  ) : (
+                    <div className="space-y-3.5">
+                      {filteredEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className={`rounded-xl border p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 ${
+                            ev.severity === 'error'
+                              ? 'border-red-500/30 bg-red-500/[0.06]'
+                              : ev.severity === 'warning'
+                                ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                                : 'border-zinc-800 bg-zinc-950/60'
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-mono uppercase ${
+                                  ev.severity === 'error'
+                                    ? 'bg-red-500/20 text-red-300 border border-red-500/35'
+                                    : ev.severity === 'warning'
+                                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+                                      : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
+                                }`}
+                              >
+                                {ev.severity}
+                              </span>
+                              <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5 text-[11px] font-mono text-zinc-400">
+                                {ev.source}
+                              </span>
+                              {ev.liveDetected ? (
+                                <span className="text-[11px] font-mono text-zinc-500">
+                                  Live probe
+                                </span>
+                              ) : null}
+                              <span className="text-[11px] font-mono text-zinc-500">
+                                {formatDateTime(ev.createdAt)}
+                              </span>
+                            </div>
+                            <p className="text-sm font-semibold text-zinc-100">{ev.title}</p>
+                            {ev.details ? (
+                              <p className="text-xs text-zinc-300 leading-relaxed max-w-3xl">
+                                {ev.details}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          {!ev.liveDetected && !ev.resolved ? (
+                            <button
+                              type="button"
+                              disabled={busyEventId === ev.id}
+                              onClick={() => handleResolveEvent(ev.id)}
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 shrink-0 disabled:opacity-50"
+                            >
+                              Resolve
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === 'security' ? (
+              <div className="space-y-6">
+                {/* Super Security Agent Command Banner */}
+                <div className="eng-card rounded-2xl p-6 lg:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                  <div className="flex items-start gap-4">
+                    <div className="h-12 w-12 rounded-2xl bg-[#d1674a]/15 border border-[#d1674a]/40 flex items-center justify-center text-[#d1674a] shrink-0">
+                      <ShieldCheck className={`h-6 w-6 ${scanning ? 'animate-pulse' : ''}`} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="text-lg font-semibold text-zinc-50">
+                          NearMatch Super Security Agent
+                        </h2>
+                        <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-mono text-emerald-300">
+                          LIVE AUDITOR
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
+                        Audits Portal Owner Auth, Browser Secret Isolation, Live Postgres Row-Level
+                        Security &amp; Function Grants, Private Storage Buckets, Edge Function
+                        401/Signature Enforcement, and Production Expo OTA Endpoints in one pass.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={scanning}
+                    onClick={handleRunSecurityAudit}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#d1674a] px-5 py-3 text-sm font-semibold text-white hover:bg-[#dc7458] disabled:opacity-60 transition-colors shrink-0"
+                  >
+                    <Bot className={`h-4 w-4 ${scanning ? 'animate-spin' : ''}`} />
+                    {scanning ? 'Running live security checks…' : 'Run Full Security Audit'}
+                  </button>
+                </div>
+
+                {auditError ? (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+                    {auditError}
+                  </div>
+                ) : null}
+
+                {liveAudit ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                      <KpiCard
+                        label="Security Score"
+                        value={`${liveAudit.score}/100`}
+                        sub={`Last scan ${formatDateTime(liveAudit.runAt)}`}
+                        icon={
+                          <ShieldCheck
+                            className={`h-4 w-4 ${
+                              liveAudit.score >= 85
+                                ? 'text-emerald-400'
+                                : liveAudit.score >= 65
+                                  ? 'text-amber-400'
+                                  : 'text-red-400'
+                            }`}
+                          />
+                        }
+                      />
+                      <KpiCard
+                        label="Checks Passed"
+                        value={String(liveAudit.passedCount)}
+                        sub="Verified clean on live endpoints"
+                        icon={<CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+                      />
+                      <KpiCard
+                        label="Warnings"
+                        value={String(liveAudit.warningCount)}
+                        sub="Hardening or setup recommendations"
+                        icon={<AlertTriangle className="h-4 w-4 text-amber-400" />}
+                      />
+                      <KpiCard
+                        label="Critical Findings"
+                        value={String(liveAudit.criticalCount)}
+                        sub={
+                          liveAudit.criticalCount === 0
+                            ? 'Zero critical exposures found'
+                            : 'Immediate remediation required'
+                        }
+                        icon={<AlertOctagon className="h-4 w-4 text-red-400" />}
+                      />
+                    </div>
+
+                    <div className="eng-card rounded-2xl p-6 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-base font-semibold text-zinc-100">
+                          Detailed Security Findings ({liveAudit.checks.length} live probes)
+                        </h3>
+                        <span className="text-xs font-mono text-zinc-500">
+                          {liveAudit.persisted
+                            ? 'Saved to security_audits'
+                            : 'Live run (apply 0017 SQL to save history)'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-3">
+                        {liveAudit.checks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className={`rounded-xl border p-4 space-y-2 ${
+                              chk.status === 'critical'
+                                ? 'border-red-500/35 bg-red-500/[0.07]'
+                                : chk.status === 'warning'
+                                  ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                                  : 'border-zinc-800/80 bg-zinc-950/60'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-mono uppercase ${
+                                    chk.status === 'pass'
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                      : chk.status === 'warning'
+                                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                        : 'bg-red-500/20 text-red-300 border border-red-500/35'
+                                  }`}
+                                >
+                                  {chk.status}
+                                </span>
+                                <span className="text-sm font-semibold text-zinc-100">
+                                  {chk.title}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-mono text-zinc-500">
+                                {chk.category}
+                              </span>
+                            </div>
+                            <p className="text-xs font-mono text-zinc-300">{chk.evidence}</p>
+                            {chk.remediation ? (
+                              <p className="text-xs text-amber-200/90 pt-1">
+                                Fix: {chk.remediation}
+                              </p>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <EmptyPanel
+                    title="No security audit run yet"
+                    description='Click "Run Full Security Audit" above to let the Super Security Agent probe your portal auth, secret hygiene, Supabase RLS & storage, Edge Functions, and live OTA endpoint right now.'
+                  />
                 )}
               </div>
             ) : null}
@@ -863,7 +1235,6 @@ export function PortalShell({
                   </button>
                 </form>
 
-                {/* Live Preview & Deployment Guardrails */}
                 <div className="eng-card rounded-2xl p-6 space-y-5">
                   <h3 className="text-sm font-semibold text-zinc-100">Live App Preview</h3>
                   <div className="rounded-2xl border border-zinc-800 bg-[#1a120f] p-5 space-y-4">
@@ -907,7 +1278,6 @@ export function PortalShell({
 
             {activeTab === 'releases' ? (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* GitHub Commits & Branches */}
                 <div className="eng-card rounded-2xl p-6 space-y-5">
                   <div className="flex items-center justify-between">
                     <div>
@@ -960,7 +1330,6 @@ export function PortalShell({
                   </div>
                 </div>
 
-                {/* Portal 1-Click Publish Audit Log */}
                 <div className="eng-card rounded-2xl p-6 space-y-5">
                   <div>
                     <h2 className="text-base font-semibold text-zinc-100">

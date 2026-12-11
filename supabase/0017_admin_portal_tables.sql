@@ -1,7 +1,7 @@
 -- NearMatch Admin Portal — Phase 1 tables (0017)
 -- Safe to run once or multiple times (idempotent).
--- Apply in Supabase SQL Editor when ready to enable live 1-click Remote Config
--- and INR subscription revenue history.
+-- Apply in Supabase SQL Editor when ready to enable live 1-click Remote Config,
+-- INR subscription revenue history, Errors & Warnings Center, and Super Security Agent.
 
 begin;
 
@@ -76,5 +76,77 @@ create index if not exists subscription_events_user_idx
   on public.subscription_events (user_id, created_at desc);
 
 alter table public.subscription_events enable row level security;
+
+-- ------------------------------------------------------------- system_events
+-- Centralized Errors & Warnings Center log (mobile app, portal, backend, EAS).
+
+create table if not exists public.system_events (
+  id           uuid primary key default gen_random_uuid(),
+  severity     text not null check (severity in ('error', 'warning', 'info')),
+  source       text not null check (source in ('mobile', 'admin', 'supabase', 'appstore', 'eas', 'security')),
+  title        text not null,
+  details      text not null default '',
+  resolved     boolean not null default false,
+  resolved_by  text,
+  resolved_at  timestamptz,
+  created_at   timestamptz not null default now()
+);
+
+create index if not exists system_events_open_idx
+  on public.system_events (resolved, severity, created_at desc);
+
+alter table public.system_events enable row level security;
+
+-- ----------------------------------------------------------- security_audits
+-- Persistent history of Super Security Agent scans (service_role only).
+
+create table if not exists public.security_audits (
+  id              uuid primary key default gen_random_uuid(),
+  score           int not null check (score between 0 and 100),
+  passed_count    int not null default 0,
+  warning_count   int not null default 0,
+  critical_count  int not null default 0,
+  checks          jsonb not null default '[]'::jsonb,
+  triggered_by    text not null,
+  created_at      timestamptz not null default now()
+);
+
+create index if not exists security_audits_created_idx
+  on public.security_audits (created_at desc);
+
+alter table public.security_audits enable row level security;
+
+-- -------------------------------------------------- admin_security_inventory
+-- Service-role-only RPC giving the Super Security Agent live Postgres posture.
+
+create or replace function public.admin_security_inventory()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+  select jsonb_build_object(
+    'tables_total', (
+      select count(*) from pg_tables where schemaname = 'public'
+    ),
+    'tables_without_rls', coalesce((
+      select jsonb_agg(tablename order by tablename)
+      from pg_tables
+      where schemaname = 'public' and rowsecurity = false
+    ), '[]'::jsonb),
+    'anon_can_execute_is_blocked', (
+      select has_function_privilege('anon', 'public.is_blocked(uuid, uuid)', 'EXECUTE')
+    ),
+    'public_buckets', coalesce((
+      select jsonb_agg(id order by id)
+      from storage.buckets
+      where public = true
+    ), '[]'::jsonb)
+  );
+$$;
+
+revoke execute on function public.admin_security_inventory() from public, anon, authenticated;
+grant execute on function public.admin_security_inventory() to service_role;
 
 commit;
