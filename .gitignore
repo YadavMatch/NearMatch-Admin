@@ -3,6 +3,7 @@ node_modules/
 out/
 .env
 .env*.local
+.totp-vault.json
 *.p8
 *.log
 .DS_Store
