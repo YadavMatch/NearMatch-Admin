@@ -103,7 +103,12 @@ function saveVault(vault: VaultState): void {
   if (process.env.ADMIN_TOTP_SECRET?.trim()) {
     return;
   }
-  fs.writeFileSync(VAULT_PATH, JSON.stringify(vault, null, 2), { mode: 0o600 });
+  try {
+    fs.writeFileSync(VAULT_PATH, JSON.stringify(vault, null, 2), { mode: 0o600 });
+  } catch {
+    // Serverless environments (e.g. Vercel) have a read-only deployment filesystem;
+    // persist via ADMIN_TOTP_SECRET + ADMIN_SESSION_SECRET env vars in production.
+  }
 }
 
 function generateTotpForStep(secretBase32: string, step: number): string {

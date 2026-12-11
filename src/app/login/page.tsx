@@ -12,6 +12,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 
+import { createSupabaseBrowserClient } from '@/lib/supabase-browser';
+
 type SetupState = {
   loading: boolean;
   enrolled: boolean;
@@ -26,7 +28,9 @@ export default function LoginPage() {
     enrolled: false,
     ownerEmail: 'getsupport@nearmatch.in',
   });
+  const [authTab, setAuthTab] = useState<'totp' | 'password'>('totp');
   const [email, setEmail] = useState('getsupport@nearmatch.in');
+  const [password, setPassword] = useState('');
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
   const [busy, setBusy] = useState(false);
@@ -115,6 +119,38 @@ export default function LoginPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+
+    if (authTab === 'password') {
+      const client = createSupabaseBrowserClient();
+      if (!client) {
+        setError('Supabase Auth is not configured in environment variables.');
+        return;
+      }
+      const trimmed = email.trim().toLowerCase();
+      if (trimmed !== setup.ownerEmail.toLowerCase()) {
+        setError(`Access is restricted strictly to ${setup.ownerEmail}.`);
+        return;
+      }
+      if (!password) {
+        setError('Enter your owner password.');
+        return;
+      }
+      setBusy(true);
+      setError(null);
+      const { error: signInError } = await client.auth.signInWithPassword({
+        email: trimmed,
+        password,
+      });
+      setBusy(false);
+      if (signInError) {
+        setError(signInError.message);
+        return;
+      }
+      router.replace('/');
+      router.refresh();
+      return;
+    }
+
     const code = digits.join('');
     if (code.length !== 6) {
       setError('Enter all 6 digits from your authenticator app.');
@@ -169,8 +205,36 @@ export default function LoginPage() {
           </span>
         </div>
 
+        {/* Auth Mode Switcher */}
+        <div className="grid grid-cols-2 rounded-xl border border-zinc-800 bg-zinc-950/80 p-1 gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setAuthTab('totp');
+              setError(null);
+            }}
+            className={`rounded-lg py-2 text-xs font-medium transition-colors ${
+              authTab === 'totp' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            30s Authenticator
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthTab('password');
+              setError(null);
+            }}
+            className={`rounded-lg py-2 text-xs font-medium transition-colors ${
+              authTab === 'password' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Owner Password
+          </button>
+        </div>
+
         {/* One-Time QR Code (ONLY displayed before first verified login) */}
-        {!setup.loading && !setup.enrolled && setup.qrDataUrl ? (
+        {authTab === 'totp' && !setup.loading && !setup.enrolled && setup.qrDataUrl ? (
           <div className="rounded-2xl border border-[#d1674a]/35 bg-[#d1674a]/[0.07] p-5 space-y-4">
             <div className="flex items-start gap-3">
               <Smartphone className="h-4 w-4 text-[#d1674a] shrink-0 mt-0.5" />
@@ -201,7 +265,7 @@ export default function LoginPage() {
           </div>
         ) : null}
 
-        {!setup.loading && setup.enrolled ? (
+        {authTab === 'totp' && !setup.loading && setup.enrolled ? (
           <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-3 flex items-center gap-2.5 text-xs text-emerald-200">
             <KeyRound className="h-4 w-4 text-emerald-400 shrink-0" />
             <span>Authenticator paired &amp; QR permanently locked. Enter your live 6-digit code.</span>
@@ -223,46 +287,63 @@ export default function LoginPage() {
             />
           </div>
 
-          {/* 6-Digit Rotating Authenticator Code Boxes */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+          {authTab === 'password' ? (
+            <div className="space-y-2">
               <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
-                6-Digit Rotating Code
+                Owner Password
               </label>
-              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                rotates in <span className="text-[#e88c72]">{secondsLeft}s</span>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-6 gap-2.5">
-              {digits.map((digit, idx) => (
-                <input
-                  key={idx}
-                  ref={(el) => {
-                    inputRefs.current[idx] = el;
-                  }}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={digit}
-                  disabled={busy}
-                  aria-label={`Authenticator digit ${idx + 1}`}
-                  onChange={(e) => handleDigitChange(idx, e.target.value)}
-                  onKeyDown={(e) => handleKeyDown(idx, e)}
-                  onPaste={handlePaste}
-                  className="h-13 w-full rounded-xl border border-zinc-800 bg-zinc-950 text-center font-mono text-xl font-semibold text-zinc-50 outline-none focus:border-[#d1674a] focus:ring-1 focus:ring-[#d1674a]/40 transition-all tabular-nums"
-                />
-              ))}
-            </div>
-
-            {/* Subtle 30-second rotation progress bar */}
-            <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
-              <div
-                className="h-full bg-[#d1674a] transition-all duration-500"
-                style={{ width: `${Math.round((secondsLeft / 30) * 100)}%` }}
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                disabled={busy}
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950/80 px-4 py-3 text-sm text-zinc-100 outline-none focus:border-[#d1674a] transition-colors"
+                placeholder="Enter your NearMatch owner password"
               />
             </div>
-          </div>
+          ) : (
+            /* 6-Digit Rotating Authenticator Code Boxes */
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
+                  6-Digit Rotating Code
+                </label>
+                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                  rotates in <span className="text-[#e88c72]">{secondsLeft}s</span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-6 gap-2.5">
+                {digits.map((digit, idx) => (
+                  <input
+                    key={idx}
+                    ref={(el) => {
+                      inputRefs.current[idx] = el;
+                    }}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={digit}
+                    disabled={busy}
+                    aria-label={`Authenticator digit ${idx + 1}`}
+                    onChange={(e) => handleDigitChange(idx, e.target.value)}
+                    onKeyDown={(e) => handleKeyDown(idx, e)}
+                    onPaste={handlePaste}
+                    className="h-13 w-full rounded-xl border border-zinc-800 bg-zinc-950 text-center font-mono text-xl font-semibold text-zinc-50 outline-none focus:border-[#d1674a] focus:ring-1 focus:ring-[#d1674a]/40 transition-all tabular-nums"
+                  />
+                ))}
+              </div>
+
+              {/* Subtle 30-second rotation progress bar */}
+              <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
+                <div
+                  className="h-full bg-[#d1674a] transition-all duration-500"
+                  style={{ width: `${Math.round((secondsLeft / 30) * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           {error ? (
             <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-200">
@@ -278,10 +359,14 @@ export default function LoginPage() {
           >
             <span>
               {busy
-                ? 'Verifying 6-digit code…'
-                : setup.enrolled
-                  ? 'Verify Code & Enter Portal'
-                  : 'Verify First Code & Lock QR'}
+                ? authTab === 'password'
+                  ? 'Signing in…'
+                  : 'Verifying 6-digit code…'
+                : authTab === 'password'
+                  ? 'Sign In to NearMatch Admin'
+                  : setup.enrolled
+                    ? 'Verify Code & Enter Portal'
+                    : 'Verify First Code & Lock QR'}
             </span>
             <ArrowRight className="h-4 w-4" />
           </button>
