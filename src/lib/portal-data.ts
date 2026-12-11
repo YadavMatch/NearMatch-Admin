@@ -51,6 +51,38 @@ export type ConfigHistoryEntry = {
   nextConfig: Record<string, unknown>;
 };
 
+export type PushCampaignRow = {
+  id: string;
+  name: string;
+  cadence: '4x_daily' | '3x_daily' | '2x_daily' | '1x_daily' | '3x_weekly' | 'one_time';
+  scheduleSlotsIst: string[];
+  audience: 'all' | 'free' | 'premium' | 'inactive_3d';
+  active: boolean;
+  rotateIndex: number;
+  lastSentAt: string | null;
+  totalSent: number;
+};
+
+export type PushTemplateRow = {
+  id: string;
+  slotVibe: string;
+  title: string;
+  body: string;
+  active: boolean;
+  timesSent: number;
+};
+
+export type PushDeliveryRow = {
+  id: string;
+  title: string;
+  body: string;
+  recipientsCount: number;
+  deliveredCount: number;
+  failedCount: number;
+  errorSummary: string | null;
+  dispatchedAt: string;
+};
+
 export type SystemEventRow = {
   id: string;
   severity: 'error' | 'warning' | 'info';
@@ -70,6 +102,7 @@ export type PortalSnapshot = {
     subscriptionEventsTableReady: boolean;
     systemEventsTableReady: boolean;
     securityAuditsTableReady: boolean;
+    pushCampaignsTableReady: boolean;
     appStoreApi: boolean;
     githubApi: boolean;
   };
@@ -91,6 +124,9 @@ export type PortalSnapshot = {
   complaints: ComplaintRow[];
   systemEvents: SystemEventRow[];
   securityAudits: SecurityAuditReport[];
+  pushCampaigns: PushCampaignRow[];
+  pushTemplates: PushTemplateRow[];
+  pushDeliveries: PushDeliveryRow[];
   appConfig: AppConfigState;
   configHistory: ConfigHistoryEntry[];
   appStore: AppStoreReviewsPayload;
@@ -180,6 +216,7 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       subscriptionEventsTableReady: false,
       systemEventsTableReady: false,
       securityAuditsTableReady: false,
+      pushCampaignsTableReady: false,
       appStoreApi: appStore.configured,
       githubApi: releases.connected,
     },
@@ -201,6 +238,9 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
     complaints: [],
     systemEvents: liveDetectedEvents,
     securityAudits: [],
+    pushCampaigns: [],
+    pushTemplates: [],
+    pushDeliveries: [],
     appConfig: DEFAULT_CONFIG,
     configHistory: [],
     appStore,
@@ -219,6 +259,9 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       subEventsRes,
       sysEventsRes,
       secAuditsRes,
+      pushCampaignsRes,
+      pushTemplatesRes,
+      pushDeliveriesRes,
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -252,6 +295,19 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
         .select('id, score, passed_count, warning_count, critical_count, checks, triggered_by, created_at')
         .order('created_at', { ascending: false })
         .limit(10),
+      admin
+        .from('push_campaigns')
+        .select('id, name, cadence, schedule_slots_ist, audience, active, rotate_index, last_sent_at, total_sent')
+        .order('created_at', { ascending: true }),
+      admin
+        .from('push_templates')
+        .select('id, slot_vibe, title, body, active, times_sent')
+        .order('created_at', { ascending: true }),
+      admin
+        .from('push_deliveries')
+        .select('id, title, body, recipients_count, delivered_count, failed_count, error_summary, dispatched_at')
+        .order('dispatched_at', { ascending: false })
+        .limit(20),
     ]);
 
     const profiles = (profilesRes.data ?? []) as Array<{
@@ -464,6 +520,77 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
         criticalCount: Number(a.critical_count ?? 0),
         checks: Array.isArray(a.checks) ? a.checks : [],
         persisted: true,
+      }));
+    }
+
+    if (!pushCampaignsRes.error && Array.isArray(pushCampaignsRes.data)) {
+      base.integrations.pushCampaignsTableReady = true;
+      base.pushCampaigns = (
+        pushCampaignsRes.data as Array<{
+          id: string;
+          name: string;
+          cadence: PushCampaignRow['cadence'];
+          schedule_slots_ist: string[];
+          audience: PushCampaignRow['audience'];
+          active: boolean;
+          rotate_index: number;
+          last_sent_at: string | null;
+          total_sent: number;
+        }>
+      ).map((c) => ({
+        id: c.id,
+        name: c.name,
+        cadence: c.cadence,
+        scheduleSlotsIst: Array.isArray(c.schedule_slots_ist) ? c.schedule_slots_ist : [],
+        audience: c.audience,
+        active: Boolean(c.active),
+        rotateIndex: Number(c.rotate_index ?? 0),
+        lastSentAt: c.last_sent_at,
+        totalSent: Number(c.total_sent ?? 0),
+      }));
+    }
+
+    if (!pushTemplatesRes.error && Array.isArray(pushTemplatesRes.data)) {
+      base.pushTemplates = (
+        pushTemplatesRes.data as Array<{
+          id: string;
+          slot_vibe: string;
+          title: string;
+          body: string;
+          active: boolean;
+          times_sent: number;
+        }>
+      ).map((t) => ({
+        id: t.id,
+        slotVibe: t.slot_vibe,
+        title: t.title,
+        body: t.body,
+        active: Boolean(t.active),
+        timesSent: Number(t.times_sent ?? 0),
+      }));
+    }
+
+    if (!pushDeliveriesRes.error && Array.isArray(pushDeliveriesRes.data)) {
+      base.pushDeliveries = (
+        pushDeliveriesRes.data as Array<{
+          id: string;
+          title: string;
+          body: string;
+          recipients_count: number;
+          delivered_count: number;
+          failed_count: number;
+          error_summary: string | null;
+          dispatched_at: string;
+        }>
+      ).map((d) => ({
+        id: d.id,
+        title: d.title,
+        body: d.body,
+        recipientsCount: Number(d.recipients_count ?? 0),
+        deliveredCount: Number(d.delivered_count ?? 0),
+        failedCount: Number(d.failed_count ?? 0),
+        errorSummary: d.error_summary,
+        dispatchedAt: d.dispatched_at,
       }));
     }
   }

@@ -5,6 +5,7 @@ import {
   Activity,
   AlertOctagon,
   AlertTriangle,
+  BellRing,
   Bot,
   CheckCircle2,
   CreditCard,
@@ -18,9 +19,11 @@ import {
   Rocket,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Star,
   Users,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
@@ -30,6 +33,7 @@ import {
   SecurityScoreGauge,
   SpotlightCard,
 } from '@/components/motion-primitives';
+import { PushStudio } from '@/components/push-studio';
 import type { AppConfigState, PortalSnapshot } from '@/lib/portal-data';
 import type { SecurityAuditReport } from '@/lib/security-agent';
 
@@ -38,6 +42,7 @@ type NavKey =
   | 'subscribers'
   | 'reviews'
   | 'complaints'
+  | 'push'
   | 'errors'
   | 'security'
   | 'deploy'
@@ -48,6 +53,7 @@ const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: ReactNode }> = [
   { key: 'subscribers', label: 'Subscribers & Revenue', icon: <CreditCard className="h-4 w-4" /> },
   { key: 'reviews', label: 'Downloads & Reviews', icon: <Star className="h-4 w-4" /> },
   { key: 'complaints', label: 'Complaints Queue', icon: <ShieldAlert className="h-4 w-4" /> },
+  { key: 'push', label: 'Push Campaigns', icon: <BellRing className="h-4 w-4" /> },
   { key: 'errors', label: 'Errors & Warnings', icon: <AlertOctagon className="h-4 w-4" /> },
   { key: 'security', label: 'Super Security Agent', icon: <Bot className="h-4 w-4" /> },
   { key: 'deploy', label: '1-Click Live Updates', icon: <Rocket className="h-4 w-4" /> },
@@ -301,7 +307,18 @@ export function PortalShell({
         </div>
 
         {/* Owner Session Footer */}
-        <div className="space-y-4 pt-6 border-t border-zinc-800/80">
+        <div className="space-y-3 pt-6 border-t border-zinc-800/80">
+          <Link
+            href="/director"
+            className="w-full flex items-center justify-between gap-2 rounded-xl border border-[#d1674a]/40 bg-[#d1674a]/10 px-3.5 py-2.5 text-xs font-semibold text-[#f3a893] hover:bg-[#d1674a]/20 hover:text-white transition-colors"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-[#d1674a]" />
+              Director Portfolio
+            </span>
+            <ExternalLink className="h-3 w-3 opacity-80" />
+          </Link>
+
           <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
               <span className="flex items-center gap-1.5">
@@ -833,6 +850,15 @@ export function PortalShell({
                   </div>
                 )}
               </div>
+            ) : null}
+
+            {activeTab === 'push' ? (
+              <PushStudio
+                ready={snapshot.integrations.pushCampaignsTableReady}
+                campaigns={snapshot.pushCampaigns}
+                templates={snapshot.pushTemplates}
+                deliveries={snapshot.pushDeliveries}
+              />
             ) : null}
 
             {activeTab === 'errors' ? (
