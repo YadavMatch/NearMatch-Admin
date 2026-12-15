@@ -27,6 +27,8 @@ export async function POST(req: Request) {
     maintenanceMessage?: string;
     minSupportedVersion?: string;
     changeSummary?: string;
+    updatedAt?: string;
+    rollbackId?: string;
   } | null;
 
   if (!body) {
@@ -72,17 +74,23 @@ export async function POST(req: Request) {
     updated_at: new Date().toISOString(),
   };
 
-  const { error: upsertErr } = await admin.from('app_config').upsert(nextRow, { onConflict: 'id' });
-  if (upsertErr) {
-    return NextResponse.json({ error: upsertErr.message }, { status: 500 });
+  let payload: Record<string, unknown> = nextRow;
+  if (body.rollbackId) {
+    const { data } = await admin
+      .from('app_config_history')
+      .select('previous_config')
+      .eq('id', body.rollbackId)
+      .single();
+    if (!data?.previous_config?.id)
+      return NextResponse.json({ error: 'Previous config unavailable' }, { status: 404 });
+    payload = data.previous_config;
   }
-
-  await admin.from('app_config_history').insert({
-    change_summary: summary.slice(0, 240),
-    previous_config: currentRow ?? {},
-    next_config: nextRow,
-    published_by: session.email,
+  const { data, error } = await admin.rpc('admin_publish_config', {
+    payload,
+    summary: summary.slice(0, 240),
+    actor: session.email,
+    expected: body.updatedAt || currentRow?.updated_at,
   });
-
-  return NextResponse.json({ ok: true, config: nextRow });
+  if (error) return NextResponse.json({ error: error.message }, { status: 409 });
+  return NextResponse.json({ ok: true, config: data });
 }

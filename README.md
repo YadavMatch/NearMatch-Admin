@@ -24,3 +24,14 @@ bun run dev    # http://localhost:3001
 ```
 
 Apply [`supabase/0017_admin_portal_tables.sql`](supabase/0017_admin_portal_tables.sql) in your Supabase SQL Editor when ready to enable live 1-click Remote Config, INR subscription tracking, Errors & Warnings persistence, and Super Security Agent audit history.
+
+## Production operations · 16 December 2026
+
+Apply mobile repository migrations 0023–0027 after the portal tables. The remote client reads public configuration columns only. The owner dashboard uses server credentials for the ledger, moderation history, sales archive, campaign previews and configuration snapshots. Verify with Node 22 or newer from the project root.
+
+- Run `node scripts/check-fixtures.cjs` locally. It uses synthetic data and no production accounts.
+- Run `node scripts/verify-production.cjs` only in a trusted server environment with production variables. This refreshes the sales archive and persists a security audit. It previews each push segment without dispatching.
+- Set ASC_VENDOR_NUMBER in addition to the Apple credentials. Set PUSH_DISPATCH_SECRET in both Supabase Edge and Vercel. Use a separate CRON_SECRET for Vercel. Keep all three server-only.
+- The portal refreshes sales data and audits daily. Postgres monitors database health every 15 minutes and reconciles push tickets every five minutes. Ticket acceptance is distinct from device receipt.
+- The release screen shows Apple data. Vercel, Expo and App Store Connect handle binary release, deployment and hosting rollback under their own authenticated sessions. In-app restore applies only to remote configuration.
+- Revenue charts cover recorded INR sales and refunds. Sandbox transactions and foreign currencies are excluded. Physical device and payment tests require a separate controlled test session.

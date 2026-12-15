@@ -36,7 +36,7 @@ const CADENCE_LABELS: Record<string, string> = {
   '2x_daily': '2× Daily (11:00 · 20:30 IST)',
   '1x_daily': '1× Daily (19:30 IST)',
   '3x_weekly': '3× Weekly (Tue · Thu · Sun 19:30 IST)',
-  one_time: 'One-Time Event / Contest / Offer',
+  one_time: 'Manual only · no scheduled sends',
 };
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -80,15 +80,9 @@ export function PushStudio({
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const previewTitle =
-    customTitle.trim() ||
-    newTitle.trim() ||
-    templates[0]?.title ||
-    SAMPLE_WITTY_PREVIEWS[0].title;
+    customTitle.trim() || newTitle.trim() || templates[0]?.title || SAMPLE_WITTY_PREVIEWS[0].title;
   const previewBody =
-    customBody.trim() ||
-    newBody.trim() ||
-    templates[0]?.body ||
-    SAMPLE_WITTY_PREVIEWS[0].body;
+    customBody.trim() || newBody.trim() || templates[0]?.body || SAMPLE_WITTY_PREVIEWS[0].body;
 
   async function saveSchedule() {
     if (!primary) return;
@@ -111,7 +105,11 @@ export function PushStudio({
       setFeedback({ ok: false, message: data.error || 'Could not update schedule.' });
       return;
     }
-    setFeedback({ ok: true, message: `Automation updated to ${CADENCE_LABELS[cadence] || cadence}.` });
+    if (cadence === 'one_time') setActive(false);
+    setFeedback({
+      ok: true,
+      message: `Automation updated to ${CADENCE_LABELS[cadence] || cadence}.`,
+    });
     router.refresh();
   }
 
@@ -153,13 +151,48 @@ export function PushStudio({
   }
 
   async function sendNow() {
+    if (!primary || !!customTitle.trim() !== !!customBody.trim()) {
+      setFeedback({
+        ok: false,
+        message:
+          'Choose a campaign and provide both title and message, or leave both empty for rotation.',
+      });
+      return;
+    }
     setBusy('send');
+    const preview = await fetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'preview', campaignId: primary.id, audience }),
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+    const count = preview?.result?.recipients;
+    if (!count) {
+      setBusy(null);
+      setFeedback({ ok: false, message: preview?.error || 'No eligible devices.' });
+      return;
+    }
+    if (
+      !window.confirm(
+        'Send to ' +
+          count +
+          ' eligible devices (' +
+          audience +
+          ') now? ' +
+          (customTitle.trim() || 'Next rotating template'),
+      )
+    ) {
+      setBusy(null);
+      return;
+    }
     setFeedback(null);
     const res = await fetch('/api/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'send_now',
+        audience,
         campaignId: primary?.id,
         title: customTitle.trim() || undefined,
         bodyText: customBody.trim() || undefined,
@@ -192,30 +225,32 @@ export function PushStudio({
             <div>
               <div className="inline-flex items-center gap-2 text-xs font-mono text-[#e88c72] uppercase tracking-wider">
                 <Sparkles className="h-3.5 w-3.5" />
-                Zomato-Style Witty Automation Engine
+                Push campaigns
               </div>
-              <h2 className="text-lg font-semibold text-zinc-50 mt-1">
-                Automated Fun Push Schedule (3×–4× Daily IST)
-              </h2>
+              <h2 className="text-lg font-semibold text-zinc-50 mt-1">Delivery schedule · IST</h2>
               <p className="text-xs text-zinc-400 mt-1">
-                Auto-rotates through your witty Hinglish &amp; English joke templates so users never
-                see the same line twice, with automatic quiet-hours protection (22:30–09:00 IST).
+                Scheduled messages rotate through active templates. Quiet hours run from 22:30 to
+                09:00 IST. Manual sends use the audience selected below.
               </p>
             </div>
             <span
               className={`rounded-full px-2.5 py-1 text-[11px] font-mono ${
-                ready && active
+                ready && active && cadence !== 'one_time'
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
               }`}
             >
-              {ready ? (active ? 'AUTOMATION ON' : 'PAUSED') : 'CONNECT SERVICE KEY'}
+              {ready
+                ? active && cadence !== 'one_time'
+                  ? 'AUTOMATION ON'
+                  : 'PAUSED'
+                : 'CONNECT SERVICE KEY'}
             </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-zinc-400">Daily Frequency</span>
+              <span className="text-xs font-medium text-zinc-400">Frequency</span>
               <select
                 value={cadence}
                 onChange={(e) => setCadence(e.target.value)}
@@ -248,7 +283,8 @@ export function PushStudio({
             <label className="inline-flex items-center gap-2.5 text-sm text-zinc-300 cursor-pointer">
               <input
                 type="checkbox"
-                checked={active}
+                disabled={cadence === 'one_time'}
+                checked={cadence !== 'one_time' && active}
                 onChange={(e) => setActive(e.target.checked)}
                 className="accent-[#d1674a] h-4 w-4"
               />
@@ -453,7 +489,7 @@ export function PushStudio({
           {deliveries.length > 0 ? (
             <div className="pt-4 border-t border-zinc-800/80 space-y-2">
               <p className="text-xs font-mono uppercase tracking-wider text-zinc-500">
-                Recent Automated Dispatches
+                Recent dispatches · Expo acceptance does not confirm device delivery
               </p>
               <div className="space-y-2">
                 {deliveries.slice(0, 5).map((d) => (
@@ -463,7 +499,10 @@ export function PushStudio({
                   >
                     <span className="text-zinc-200 truncate">{d.title}</span>
                     <span className="font-mono text-[11px] text-zinc-400 shrink-0 tabular-nums">
-                      {d.deliveredCount}/{d.recipientsCount} · {formatDateTime(d.dispatchedAt)}
+                      {d.recipientsCount > d.deliveredCount + d.failedCount
+                        ? d.recipientsCount + ' queued'
+                        : d.deliveredCount + '/' + d.recipientsCount + ' accepted'}{' '}
+                      · {formatDateTime(d.dispatchedAt)}
                     </span>
                   </div>
                 ))}

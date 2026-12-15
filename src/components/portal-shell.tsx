@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
 import {
   AnimatedNumber,
@@ -33,6 +33,7 @@ import {
   SecurityScoreGauge,
   SpotlightCard,
 } from '@/components/motion-primitives';
+import { Sales, Builds, Moderation, Reply, Revenue } from './operations';
 import { PushStudio } from '@/components/push-studio';
 import type { AppConfigState, PortalSnapshot } from '@/lib/portal-data';
 import type { SecurityAuditReport } from '@/lib/security-agent';
@@ -88,7 +89,7 @@ function formatInr(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(amount);
 }
 
@@ -141,6 +142,17 @@ export function PortalShell({
 
   const latestCommit = snapshot.releases.commits[0] ?? null;
   const openAlertsTotal = snapshot.kpis.openErrors + snapshot.kpis.openWarnings;
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        ['overview', 'errors', 'subscribers', 'reviews'].includes(activeTab)
+      )
+        router.refresh();
+    }, 180000);
+    return () => clearInterval(timer);
+  }, [activeTab, router]);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -234,6 +246,10 @@ export function PortalShell({
       setDeployStatus({ ok: false, message: data.error || 'Failed to publish live config.' });
       return;
     }
+    setDraftConfig((c) => ({
+      ...c,
+      updatedAt: (data as { config: { updated_at: string } }).config.updated_at,
+    }));
     setChangeSummary('');
     setDeployStatus({
       ok: true,
@@ -268,7 +284,9 @@ export function PortalShell({
                   type="button"
                   onClick={() => setActiveTab(item.key)}
                   className={`relative w-full flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                    isActive ? 'text-zinc-50' : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+                    isActive
+                      ? 'text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
                   }`}
                 >
                   {isActive ? (
@@ -376,6 +394,11 @@ export function PortalShell({
             transition={{ duration: 0.2, ease: 'easeOut' }}
             className="space-y-8"
           >
+            {snapshot.systemEvents.some((e) => e.id.startsWith('read-')) && (
+              <p role="alert" className="text-amber-300">
+                Some database queries failed. Counts may be incomplete. Check Errors &amp; Warnings.
+              </p>
+            )}
             {activeTab === 'overview' ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
@@ -508,7 +531,9 @@ export function PortalShell({
                         name="Supabase Admin (service_role)"
                         ready={snapshot.integrations.supabaseAdmin}
                         detail={
-                          snapshot.integrations.supabaseAdmin ? 'Connected live' : 'Add key in .env.local'
+                          snapshot.integrations.supabaseAdmin
+                            ? 'Connected live'
+                            : 'Add key in .env.local'
                         }
                       />
                       <StatusRow
@@ -532,14 +557,18 @@ export function PortalShell({
                         name="GitHub Release Feed"
                         ready={snapshot.integrations.githubApi}
                         detail={
-                          snapshot.integrations.githubApi ? snapshot.releases.repo : 'Add GITHUB_TOKEN'
+                          snapshot.integrations.githubApi
+                            ? snapshot.releases.repo
+                            : 'Add GITHUB_TOKEN'
                         }
                       />
                       <StatusRow
                         name="App Store Connect API"
                         ready={snapshot.integrations.appStoreApi}
                         detail={
-                          snapshot.integrations.appStoreApi ? 'App ID 6840116941' : 'Phase 2 (.p8 key)'
+                          snapshot.integrations.appStoreApi
+                            ? 'App ID 6840116941'
+                            : 'Phase 2 (.p8 key)'
                         }
                       />
                     </div>
@@ -559,7 +588,7 @@ export function PortalShell({
                   <KpiCard
                     label="Newly Added (30d)"
                     value={String(snapshot.kpis.newSubscribers30d)}
-                    sub="New paid subscriptions started"
+                    sub="Unique members who started a plan"
                   />
                   <KpiCard
                     label="Left / Churned (30d)"
@@ -573,12 +602,13 @@ export function PortalShell({
                   />
                 </div>
 
+                <Revenue days={snapshot.revenueDays} />
                 <div className="eng-card rounded-2xl p-6 space-y-5">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                       <h2 className="text-base font-semibold text-zinc-100">Subscriber Ledger</h2>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        Exact start date, active-until date, store, and revenue per member
+                        Recorded start, expiry, store and net INR sales per active profile
                       </p>
                     </div>
                     <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950/80 p-1 gap-1">
@@ -663,6 +693,29 @@ export function PortalShell({
 
             {activeTab === 'reviews' ? (
               <div className="space-y-6">
+                {snapshot.appStore.downloads && (
+                  <section className="eng-card rounded-2xl p-6 space-y-3">
+                    <h2 className="text-base font-semibold text-zinc-100">App Store downloads</h2>
+                    {'error' in snapshot.appStore.downloads ? (
+                      <p className="text-sm text-amber-300">{snapshot.appStore.downloads.error}</p>
+                    ) : (
+                      <>
+                        <p className="text-4xl font-semibold text-zinc-50 tabular-nums">
+                          {snapshot.appStore.downloads.first + snapshot.appStore.downloads.repeat}
+                        </p>
+                        <p className="text-sm text-zinc-300">
+                          First-time downloads {snapshot.appStore.downloads.first} · Redownloads{' '}
+                          {snapshot.appStore.downloads.repeat}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          Latest available daily report · {snapshot.appStore.downloads.date}{' '}
+                          (MM/DD/YYYY) · Apple Sales and Trends
+                        </p>
+                      </>
+                    )}
+                  </section>
+                )}
+                <Sales key={snapshot.generatedAt} />
                 {!snapshot.appStore.configured ? (
                   <div className="eng-card rounded-2xl p-7 space-y-4">
                     <div className="flex items-start gap-3">
@@ -694,7 +747,9 @@ export function PortalShell({
                       <span className="text-lg text-[#d1674a] ml-1.5">★</span>
                     </div>
                     <p className="text-xs text-zinc-400">
-                      Based on {snapshot.appStore.totalReviews} live App Store reviews
+                      {snapshot.appStore.error
+                        ? 'Reviews unavailable'
+                        : `Latest App Store reviews (${snapshot.appStore.totalReviews} of up to 50)`}
                     </p>
                     <div className="space-y-2 pt-2">
                       {[5, 4, 3, 2, 1].map((star) => {
@@ -728,8 +783,12 @@ export function PortalShell({
                     ) : null}
                     {snapshot.appStore.reviews.length === 0 ? (
                       <EmptyPanel
-                        title="No reviews fetched yet"
-                        description="Reviews left on the India App Store will appear here automatically once your App Store Connect API credentials are configured."
+                        title={
+                          snapshot.appStore.error
+                            ? 'Reviews unavailable'
+                            : 'No customer reviews yet'
+                        }
+                        description="Refresh this page to check for new App Store reviews."
                       />
                     ) : (
                       <div className="space-y-4">
@@ -747,6 +806,7 @@ export function PortalShell({
                               </span>
                             </div>
                             <p className="text-sm text-zinc-300 leading-relaxed">{rev.body}</p>
+                            <Reply id={rev.id} />
                             <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500">
                               <span>
                                 {rev.reviewerNickname} · {rev.territory}
@@ -762,6 +822,7 @@ export function PortalShell({
               </div>
             ) : null}
 
+            {activeTab === 'complaints' && <Moderation members={snapshot.subscribers} />}
             {activeTab === 'complaints' ? (
               <div className="eng-card rounded-2xl p-6 space-y-5">
                 <div className="flex items-center justify-between">
@@ -891,8 +952,8 @@ export function PortalShell({
                         Errors &amp; Warnings Console
                       </h2>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        Combines live auto-detected infrastructure issues with persisted mobile &amp;
-                        backend events
+                        Combines live auto-detected infrastructure issues with persisted mobile
+                        &amp; backend events
                       </p>
                     </div>
                     <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950/80 p-1 gap-1">
@@ -1302,14 +1363,15 @@ export function PortalShell({
                       Update.
                     </p>
                     <p>
-                      <strong className="text-zinc-200">Native (Icon / Name / SDK):</strong> New
-                      App Store build.
+                      <strong className="text-zinc-200">Native (Icon / Name / SDK):</strong> New App
+                      Store build.
                     </p>
                   </div>
                 </div>
               </div>
             ) : null}
 
+            {activeTab === 'releases' && <Builds />}
             {activeTab === 'releases' ? (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="eng-card rounded-2xl p-6 space-y-5">
@@ -1377,7 +1439,7 @@ export function PortalShell({
                   {snapshot.configHistory.length === 0 ? (
                     <EmptyPanel
                       title="No portal config publishes yet"
-                      description="Once you apply supabase/0017_admin_portal_tables.sql and click Publish Live, every past and new update appears here with exact timestamps."
+                      description="Publishing a change creates a dated entry with a restore option."
                     />
                   ) : (
                     <div className="space-y-3">
@@ -1394,6 +1456,30 @@ export function PortalShell({
                           <p className="text-[11px] font-mono text-zinc-500">
                             Published by {entry.publishedBy}
                           </p>
+                          <button
+                            className="text-orange-200 text-xs"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  'Replace the current configuration with the version before this change?',
+                                )
+                              )
+                                return;
+                              const r = await fetch('/api/config', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  rollbackId: entry.id,
+                                  updatedAt: snapshot.appConfig.updatedAt,
+                                  changeSummary: 'Rollback of ' + entry.changeSummary,
+                                }),
+                              });
+                              if (r.ok) location.reload();
+                              else alert((await r.json()).error);
+                            }}
+                          >
+                            Restore previous configuration
+                          </button>
                         </div>
                       ))}
                     </div>

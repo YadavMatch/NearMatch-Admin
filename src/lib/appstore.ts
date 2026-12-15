@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib';
 import crypto from 'node:crypto';
 
 export type AppStoreReview = {
@@ -10,7 +11,14 @@ export type AppStoreReview = {
   createdDate: string;
 };
 
+export type SalesDay = {
+  date: string;
+  first: number;
+  repeat: number;
+  countries: Record<string, number>;
+};
 export type AppStoreReviewsPayload = {
+  downloads?: { date: string; first: number; repeat: number } | { error: string };
   configured: boolean;
   appId: string;
   averageRating: number | null;
@@ -47,9 +55,81 @@ function buildAscJwt(issuerId: string, keyId: string, privateKeyPem: string): st
 export function isAppStoreApiConfigured(): boolean {
   return Boolean(
     process.env.ASC_ISSUER_ID?.trim() &&
-      process.env.ASC_KEY_ID?.trim() &&
-      process.env.ASC_PRIVATE_KEY_BASE64?.trim(),
+    process.env.ASC_KEY_ID?.trim() &&
+    process.env.ASC_PRIVATE_KEY_BASE64?.trim(),
   );
+}
+
+async function fetchDownloads(
+  token: string,
+  appId: string,
+  requested?: string,
+): Promise<SalesDay | { error: string }> {
+  const vendor = process.env.ASC_VENDOR_NUMBER?.trim();
+  if (!vendor) return { error: 'Missing Apple vendor number.' };
+  const params = new URLSearchParams({
+    'filter[vendorNumber]': vendor,
+    'filter[frequency]': 'DAILY',
+    'filter[reportType]': 'SALES',
+    'filter[reportSubType]': 'SUMMARY',
+    'filter[version]': '1_0',
+  });
+  try {
+    const signal = AbortSignal.timeout(14000);
+    let response: Response | undefined;
+    for (let days = 1; days <= 7; days++) {
+      const day = requested ?? new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      params.set('filter[reportDate]', day);
+      response = await fetch('https://api.appstoreconnect.apple.com/v1/salesReports?' + params, {
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/a-gzip' },
+        cache: 'no-store',
+        signal,
+      });
+      if (requested || response.status !== 404) break;
+      await response.body?.cancel();
+    }
+    if (requested && response?.status === 404) {
+      const msg = (await response.json()).errors?.[0]?.detail || '';
+      if (/no sales/i.test(msg)) return { date: requested, first: 0, repeat: 0, countries: {} };
+      return { error: 'Awaiting report' };
+    }
+    if (!response || response.status === 404)
+      return { error: 'Apple has no daily report for the past seven days.' };
+    if (!response.ok)
+      return { error: 'Apple sales report unavailable (HTTP ' + response.status + ')' };
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const raw = bytes[0] === 31 ? gunzipSync(bytes) : bytes;
+    const [header, ...rows] = raw.toString('utf8').trimEnd().split(/\r?\n/);
+    const fields = header.split('\t');
+    const [id, type, units, day] = [
+      'Apple Identifier',
+      'Product Type Identifier',
+      'Units',
+      'Begin Date',
+    ].map((name) => fields.indexOf(name));
+    if (Math.min(id, type, units, day) < 0 || !rows.length) throw Error();
+    const date = rows[0].split('\t')[day];
+    if (!date) throw Error();
+    const countries: Record<string, number> = {};
+    let first = 0,
+      repeat = 0;
+    for (const row of rows) {
+      const values = row.split('\t');
+      if (values[day] !== date) throw Error();
+      if (values[id] !== appId) continue;
+      const count = Number(values[units]);
+      if (!Number.isInteger(count)) throw Error();
+      if (count <= 0) continue;
+      const country = values[fields.indexOf('Country Code')] || 'Unknown';
+      if (['1', '1F', '1T', '3', '3F', '3T'].includes(values[type]))
+        countries[country] = (countries[country] ?? 0) + count;
+      if (['1', '1F', '1T'].includes(values[type])) first += count;
+      if (['3', '3F', '3T'].includes(values[type])) repeat += count;
+    }
+    return { date, first, repeat, countries };
+  } catch {
+    return { error: 'Could not load the latest daily sales report.' };
+  }
 }
 
 export async function fetchAppStoreReviews(): Promise<AppStoreReviewsPayload> {
@@ -69,20 +149,27 @@ export async function fetchAppStoreReviews(): Promise<AppStoreReviewsPayload> {
     };
   }
 
+  let downloads: AppStoreReviewsPayload['downloads'];
   try {
     const privateKeyPem = Buffer.from(keyBase64, 'base64').toString('utf8');
     const token = buildAscJwt(issuerId, keyId, privateKeyPem);
-    const res = await fetch(
-      `https://api.appstoreconnect.apple.com/v1/apps/${encodeURIComponent(appId)}/customerReviews?sort=-createdDate&limit=50`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      },
-    );
-
+    const [sales, res] = await Promise.all([
+      fetchDownloads(token, appId),
+      fetch(
+        `https://api.appstoreconnect.apple.com/v1/apps/${encodeURIComponent(appId)}/customerReviews?sort=-createdDate&limit=50`,
+        {
+          signal: AbortSignal.timeout(12000),
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        },
+      ).catch(() => null),
+    ]);
+    downloads = sales;
+    if (!res) throw Error('Reviews unavailable');
     if (!res.ok) {
       return {
         configured: true,
+        downloads,
         appId,
         averageRating: null,
         totalReviews: 0,
@@ -127,6 +214,7 @@ export async function fetchAppStoreReviews(): Promise<AppStoreReviewsPayload> {
 
     return {
       configured: true,
+      downloads,
       appId,
       averageRating: reviews.length > 0 ? Number((sum / reviews.length).toFixed(2)) : null,
       totalReviews: reviews.length,
@@ -136,6 +224,7 @@ export async function fetchAppStoreReviews(): Promise<AppStoreReviewsPayload> {
   } catch (err) {
     return {
       configured: true,
+      downloads,
       appId,
       averageRating: null,
       totalReviews: 0,
@@ -144,4 +233,64 @@ export async function fetchAppStoreReviews(): Promise<AppStoreReviewsPayload> {
       error: err instanceof Error ? err.message : 'Unable to reach App Store Connect API',
     };
   }
+}
+
+function appleSession() {
+  const key = Buffer.from(process.env.ASC_PRIVATE_KEY_BASE64!, 'base64').toString();
+  const token = buildAscJwt(process.env.ASC_ISSUER_ID!.trim(), process.env.ASC_KEY_ID!.trim(), key);
+  return { token, appId: process.env.ASC_APP_ID?.trim() || '6840116941' };
+}
+
+export async function appleHistory(dates: string[]) {
+  const { token, appId } = appleSession();
+  return Promise.all(
+    dates.map(async (date) => {
+      const report = await fetchDownloads(token, appId, date);
+      return 'error' in report ? { date, error: report.error } : { ...report, date };
+    }),
+  );
+}
+
+export async function appleAction(reviewId?: string, reply?: string) {
+  const { token, appId } = appleSession();
+  const request = async (path: string, body?: object) => {
+    const r = await fetch('https://api.appstoreconnect.apple.com/v1/' + path, {
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      method: body ? 'POST' : 'GET',
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw Error('Apple returned HTTP ' + r.status);
+    return (await r.json()).data;
+  };
+  if (reviewId && reply) {
+    const recent = await request('apps/' + appId + '/customerReviews?sort=-createdDate&limit=50');
+    if (!recent.some((x: { id: string }) => x.id === reviewId))
+      throw Error('Refresh the review list before replying.');
+    await request('customerReviewResponses', {
+      data: {
+        type: 'customerReviewResponses',
+        attributes: { responseBody: reply },
+        relationships: { review: { data: { type: 'customerReviews', id: reviewId } } },
+      },
+    });
+    return { ok: true };
+  }
+  const [builds, versions] = await Promise.all([
+    request('builds?filter[app]=' + appId + '&sort=-uploadedDate&limit=10'),
+    request('apps/' + appId + '/appStoreVersions?limit=10'),
+  ]);
+  return {
+    builds: builds.map(({ attributes: a }: { attributes: Record<string, string> }) => [
+      a.version,
+      a.processingState,
+      a.uploadedDate,
+    ]),
+    versions: versions.map(({ attributes: a }: { attributes: Record<string, string> }) => [
+      a.versionString,
+      a.appStoreState,
+      a.createdDate,
+    ]),
+  };
 }

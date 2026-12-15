@@ -34,6 +34,11 @@ export async function POST(req: Request) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+    if (!data?.length)
+      return NextResponse.json(
+        { error: 'This report has changed. Refresh the queue.' },
+        { status: 409 },
+      );
     return NextResponse.json({ ok: true, result: data });
   }
 
@@ -46,6 +51,11 @@ export async function POST(req: Request) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+    if (!data?.length)
+      return NextResponse.json(
+        { error: 'This report has changed. Refresh the queue.' },
+        { status: 409 },
+      );
     return NextResponse.json({ ok: true, result: data });
   }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getOwnerSession } from '@/lib/auth';
-import { getSupabaseAdmin, getSupabaseUrl } from '@/lib/supabase';
+import { getSupabaseAdmin } from '@/lib/supabase';
 
 const CADENCE_SLOTS: Record<string, string[]> = {
   '4x_daily': ['09:30', '13:30', '18:30', '21:30'],
@@ -30,8 +30,20 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as
     | { action: 'add_template'; slotVibe: string; title: string; bodyText: string }
     | { action: 'toggle_template'; templateId: string; active: boolean }
-    | { action: 'update_campaign'; campaignId: string; cadence: string; audience: string; active: boolean }
-    | { action: 'send_now'; title?: string; bodyText?: string; campaignId?: string }
+    | {
+        action: 'update_campaign';
+        campaignId: string;
+        cadence: string;
+        audience: string;
+        active: boolean;
+      }
+    | {
+        action: 'send_now' | 'preview';
+        audience: string;
+        title?: string;
+        bodyText?: string;
+        campaignId?: string;
+      }
     | null;
 
   if (!body) {
@@ -42,7 +54,10 @@ export async function POST(req: Request) {
     const title = body.title?.trim();
     const bodyText = body.bodyText?.trim();
     if (!title || !bodyText) {
-      return NextResponse.json({ error: 'Both title and message body are required.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Both title and message body are required.' },
+        { status: 400 },
+      );
     }
     const { error } = await admin.from('push_templates').insert({
       slot_vibe: body.slotVibe || 'any',
@@ -68,6 +83,11 @@ export async function POST(req: Request) {
   }
 
   if (body.action === 'update_campaign') {
+    if (
+      !Object.hasOwn(CADENCE_SLOTS, body.cadence) ||
+      !['all', 'free', 'premium', 'inactive_3d'].includes(body.audience)
+    )
+      return NextResponse.json({ error: 'Invalid schedule' }, { status: 400 });
     const slots = CADENCE_SLOTS[body.cadence] ?? CADENCE_SLOTS['4x_daily'];
     const { error } = await admin
       .from('push_campaigns')
@@ -75,7 +95,7 @@ export async function POST(req: Request) {
         cadence: body.cadence,
         schedule_slots_ist: slots,
         audience: body.audience || 'all',
-        active: Boolean(body.active),
+        active: body.cadence !== 'one_time' && Boolean(body.active),
       })
       .eq('id', body.campaignId);
     if (error) {
@@ -84,26 +104,28 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  if (body.action === 'send_now') {
-    const res = await fetch(`${getSupabaseUrl()}/functions/v1/push-dispatcher`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${serviceKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        mode: 'send_now',
+  if (body.action === 'send_now' || body.action === 'preview') {
+    if (!body.campaignId || !['all', 'free', 'premium', 'inactive_3d'].includes(body.audience)) {
+      return NextResponse.json({ error: 'Select a valid audience.' }, { status: 400 });
+    }
+    const secret = process.env.PUSH_DISPATCH_SECRET;
+    if (!secret)
+      return NextResponse.json({ error: 'Dispatch secret unavailable' }, { status: 503 });
+    const { data, error } = await admin.functions.invoke('push-dispatcher', {
+      headers: { 'x-dispatch-secret': secret },
+      body: {
+        mode: body.action,
+        audience: body.audience,
         campaignId: body.campaignId,
-        title: body.title?.trim() || undefined,
-        body: body.bodyText?.trim() || undefined,
-        bypassQuietHours: true,
-      }),
+        title: body.title?.trim(),
+        body: body.bodyText?.trim(),
+      },
     });
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok) {
+    if (error) {
+      const info = await error.context?.json?.().catch(() => null);
       return NextResponse.json(
-        { error: String(data.error || `Dispatcher returned HTTP ${res.status}`) },
-        { status: res.status },
+        { error: info?.error || 'Dispatcher unavailable' },
+        { status: error.context?.status || 502 },
       );
     }
     return NextResponse.json({ ok: true, result: data });

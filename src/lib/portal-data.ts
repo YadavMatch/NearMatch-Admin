@@ -120,6 +120,7 @@ export type PortalSnapshot = {
     openErrors: number;
     openWarnings: number;
   };
+  revenueDays: Record<string, number>;
   subscribers: SubscriberRow[];
   complaints: ComplaintRow[];
   systemEvents: SystemEventRow[];
@@ -148,10 +149,7 @@ const DEFAULT_CONFIG: AppConfigState = {
 
 export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
   const admin = getSupabaseAdmin();
-  const [appStore, releases] = await Promise.all([
-    fetchAppStoreReviews(),
-    fetchGitHubHistory(),
-  ]);
+  const [appStore, releases] = await Promise.all([fetchAppStoreReviews(), fetchGitHubHistory()]);
 
   const liveDetectedEvents: SystemEventRow[] = [];
   const nowIso = new Date().toISOString();
@@ -234,6 +232,7 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       openErrors: 0,
       openWarnings: 0,
     },
+    revenueDays: {},
     subscribers: [],
     complaints: [],
     systemEvents: liveDetectedEvents,
@@ -248,6 +247,17 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
   };
 
   if (admin) {
+    async function pages(table: string, columns: string, order: string, activeOnly = false) {
+      const data: Record<string, unknown>[] = [];
+      for (let start = 0; ; start += 500) {
+        let q = admin!.from(table).select(columns).order(order);
+        if (activeOnly) q = q.is('deleted_at', null);
+        const page = await q.range(start, start + 499);
+        if (page.error) return { data: null, error: page.error };
+        data.push(...(page.data as unknown as Record<string, unknown>[]));
+        if (page.data.length < 500) return { data, error: null };
+      }
+    }
     const [
       profilesRes,
       matchesCountRes,
@@ -263,16 +273,10 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       pushTemplatesRes,
       pushDeliveriesRes,
     ] = await Promise.all([
-      admin
-        .from('profiles')
-        .select('id, name, is_discoverable, verified, deleted_at, created_at')
-        .is('deleted_at', null),
+      pages('profiles', 'id, name, is_discoverable, verified, deleted_at, created_at', 'id', true),
       admin.from('matches').select('id', { count: 'exact', head: true }),
       admin.from('messages').select('id', { count: 'exact', head: true }),
-      admin
-        .from('entitlements')
-        .select('user_id, tier, expires_at, store, updated_at')
-        .order('updated_at', { ascending: false }),
+      pages('entitlements', 'user_id, tier, expires_at, store, updated_at', 'user_id', false),
       admin.rpc('moderation_queue', { lim: 100 }),
       admin.from('app_config').select('*').eq('id', 1).maybeSingle(),
       admin
@@ -280,11 +284,12 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
         .select('id, change_summary, published_by, published_at, previous_config, next_config')
         .order('published_at', { ascending: false })
         .limit(20),
-      admin
-        .from('subscription_events')
-        .select('user_id, event_type, amount_inr, started_at, expires_at, created_at')
-        .order('created_at', { ascending: false })
-        .limit(500),
+      pages(
+        'subscription_events',
+        'id,user_id,event_type,amount_inr,started_at,created_at,environment,currency,original_amount',
+        'id',
+        false,
+      ),
       admin
         .from('system_events')
         .select('id, severity, source, title, details, resolved, created_at')
@@ -292,12 +297,16 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
         .limit(100),
       admin
         .from('security_audits')
-        .select('id, score, passed_count, warning_count, critical_count, checks, triggered_by, created_at')
+        .select(
+          'id, score, passed_count, warning_count, critical_count, checks, triggered_by, created_at',
+        )
         .order('created_at', { ascending: false })
         .limit(10),
       admin
         .from('push_campaigns')
-        .select('id, name, cadence, schedule_slots_ist, audience, active, rotate_index, last_sent_at, total_sent')
+        .select(
+          'id, name, cadence, schedule_slots_ist, audience, active, rotate_index, last_sent_at, total_sent',
+        )
         .order('created_at', { ascending: true }),
       admin
         .from('push_templates')
@@ -305,11 +314,40 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
         .order('created_at', { ascending: true }),
       admin
         .from('push_deliveries')
-        .select('id, title, body, recipients_count, delivered_count, failed_count, error_summary, dispatched_at')
+        .select(
+          'id, title, body, recipients_count, delivered_count, failed_count, error_summary, dispatched_at',
+        )
         .order('dispatched_at', { ascending: false })
         .limit(20),
     ]);
 
+    for (const [name, result] of Object.entries({
+      profilesRes,
+      matchesCountRes,
+      messagesCountRes,
+      entitlementsRes,
+      reportsRes,
+      configRes,
+      historyRes,
+      subEventsRes,
+      sysEventsRes,
+      secAuditsRes,
+      pushCampaignsRes,
+      pushTemplatesRes,
+      pushDeliveriesRes,
+    })) {
+      if (result.error)
+        liveDetectedEvents.push({
+          id: 'read-' + name,
+          severity: 'error',
+          source: 'supabase',
+          title: 'Data unavailable · ' + name.replace(/Res$/, ''),
+          details: result.error.message,
+          createdAt: nowIso,
+          resolved: false,
+          liveDetected: true,
+        });
+    }
     const profiles = (profilesRes.data ?? []) as Array<{
       id: string;
       name: string;
@@ -336,33 +374,50 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
     const startByUser = new Map<string, string>();
     if (!subEventsRes.error && subEventsRes.data) {
       base.integrations.subscriptionEventsTableReady = true;
-      const events = subEventsRes.data as Array<{
-        user_id: string;
-        event_type: string;
-        amount_inr: number | string;
-        started_at: string;
-        created_at: string;
-      }>;
-      for (const ev of events) {
-        const amt = Number(ev.amount_inr || 0);
-        if (ev.event_type === 'started' || ev.event_type === 'renewed') {
-          base.kpis.revenueInrTotal += amt;
-          revenueByUser.set(ev.user_id, (revenueByUser.get(ev.user_id) ?? 0) + amt);
-        } else if (ev.event_type === 'refunded') {
-          base.kpis.revenueInrTotal -= amt;
-        }
-        if (!startByUser.has(ev.user_id) && ev.started_at) {
-          startByUser.set(ev.user_id, ev.started_at);
-        }
-        const createdMs = Date.parse(ev.created_at);
-        if (createdMs >= thirtyDaysAgoMs) {
-          if (ev.event_type === 'started') {
-            base.kpis.newSubscribers30d += 1;
-          } else if (ev.event_type === 'cancelled' || ev.event_type === 'expired') {
-            base.kpis.churnedSubscribers30d += 1;
-          }
+      const started = new Set<string>(),
+        churned = new Set<string>();
+      for (const ev of subEventsRes.data ?? []) {
+        if (ev.environment === 'SANDBOX') continue;
+        const user = String(ev.user_id);
+        const kind = ev.event_type;
+        const sign = kind === 'refunded' ? -1 : kind === 'renewed' || kind === 'started' ? 1 : 0;
+        const amount = sign * Math.round(Number(ev.amount_inr) * 100);
+        const date = String(ev.started_at || ev.created_at);
+        const day = new Date(Date.parse(String(ev.created_at)) + 19800000)
+          .toISOString()
+          .slice(0, 10);
+        base.revenueDays[day] = (base.revenueDays[day] ?? 0) + amount;
+        base.kpis.revenueInrTotal += amount;
+        revenueByUser.set(user, (revenueByUser.get(user) ?? 0) + amount);
+        if (kind === 'started' && (!startByUser.has(user) || date < startByUser.get(user)!))
+          startByUser.set(user, date);
+        if (Date.parse(String(ev.created_at)) >= thirtyDaysAgoMs) {
+          if (kind === 'started') started.add(user);
+          if (['cancelled', 'expired', 'refunded'].includes(String(kind))) churned.add(user);
         }
       }
+      const archived = await pages('archived_sales', 'day,net_inr', 'day');
+      if (archived.error)
+        liveDetectedEvents.push({
+          id: 'read-archive',
+          severity: 'error',
+          source: 'supabase',
+          title: 'Revenue archive unavailable',
+          details: archived.error.message,
+          createdAt: nowIso,
+          resolved: false,
+          liveDetected: true,
+        });
+      for (const row of archived.data ?? []) {
+        const day = String(row.day),
+          cents = Math.round(Number(row.net_inr) * 100);
+        base.revenueDays[day] = (base.revenueDays[day] ?? 0) + cents;
+        base.kpis.revenueInrTotal += cents;
+      }
+      base.kpis.newSubscribers30d = started.size;
+      base.kpis.churnedSubscribers30d = churned.size;
+      base.kpis.revenueInrTotal /= 100;
+      for (const k of Object.keys(base.revenueDays)) base.revenueDays[k] /= 100;
     }
 
     const entitlements = (entitlementsRes.data ?? []) as Array<{
@@ -373,26 +428,28 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       updated_at: string;
     }>;
 
-    base.subscribers = entitlements.map((e) => {
-      const expMs = e.expires_at ? Date.parse(e.expires_at) : null;
-      const isActive = e.tier === 'premium' && (expMs === null || expMs > nowMs);
-      const status: SubscriberRow['status'] =
-        e.tier === 'premium' ? (isActive ? 'active' : 'expired') : 'free';
-      if (isActive) {
-        base.kpis.activeSubscribers += 1;
-      }
-      return {
-        userId: e.user_id,
-        name: profileNameMap.get(e.user_id) ?? e.user_id.slice(0, 8),
-        tier: e.tier,
-        status,
-        store: e.store,
-        startedAt: startByUser.get(e.user_id) ?? e.updated_at,
-        expiresAt: e.expires_at,
-        updatedAt: e.updated_at,
-        revenueInr: revenueByUser.get(e.user_id) ?? 0,
-      };
-    });
+    base.subscribers = entitlements
+      .filter((e) => profileNameMap.has(e.user_id))
+      .map((e) => {
+        const expMs = e.expires_at ? Date.parse(e.expires_at) : null;
+        const isActive = e.tier === 'premium' && (expMs === null || expMs > nowMs);
+        const status: SubscriberRow['status'] =
+          e.tier === 'premium' ? (isActive ? 'active' : 'expired') : 'free';
+        if (isActive) {
+          base.kpis.activeSubscribers += 1;
+        }
+        return {
+          userId: e.user_id,
+          name: profileNameMap.get(e.user_id) ?? e.user_id.slice(0, 8),
+          tier: e.tier,
+          status,
+          store: e.store,
+          startedAt: startByUser.get(e.user_id) ?? null,
+          expiresAt: e.expires_at,
+          updatedAt: e.updated_at,
+          revenueInr: (revenueByUser.get(e.user_id) ?? 0) / 100,
+        };
+      });
 
     if (!reportsRes.error && Array.isArray(reportsRes.data)) {
       const rows = reportsRes.data as Array<{
