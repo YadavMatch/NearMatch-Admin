@@ -7,3 +7,6 @@ out/
 *.p8
 *.log
 .DS_Store
+.vercel
+.env*
+tsconfig.tsbuildinfo
