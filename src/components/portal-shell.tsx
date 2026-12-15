@@ -1,5 +1,6 @@
 'use client';
 
+import { Growth } from './growth';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -47,10 +48,12 @@ type NavKey =
   | 'errors'
   | 'security'
   | 'deploy'
+  | 'growth'
   | 'releases';
 
 const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: ReactNode }> = [
   { key: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { key: 'growth', label: 'Growth Agent', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'subscribers', label: 'Subscribers & Revenue', icon: <CreditCard className="h-4 w-4" /> },
   { key: 'reviews', label: 'Downloads & Reviews', icon: <Star className="h-4 w-4" /> },
   { key: 'complaints', label: 'Complaints Queue', icon: <ShieldAlert className="h-4 w-4" /> },
@@ -399,6 +402,7 @@ export function PortalShell({
                 Some database queries failed. Counts may be incomplete. Check Errors &amp; Warnings.
               </p>
             )}
+            {activeTab === 'growth' && <Growth key={snapshot.generatedAt} />}
             {activeTab === 'overview' ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">

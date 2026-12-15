@@ -1,3 +1,4 @@
+import { scanMarkets } from '@/lib/growth';
 import { runSuperSecurityAudit } from '@/lib/security-agent';
 import { syncSales } from '@/lib/sales';
 import { getSupabaseAdmin } from '@/lib/supabase';
@@ -10,11 +11,14 @@ export async function GET(req: Request) {
     return new Response(null, { status: 401 });
   const db = getSupabaseAdmin();
   if (!db) return new Response(null, { status: 503 });
-  const [audit, sales] = await Promise.allSettled([
+  const [audit, sales, markets] = await Promise.allSettled([
     runSuperSecurityAudit('daily-monitor'),
     syncSales(),
+    scanMarkets(),
   ]);
   const failures: string[] = [];
+  if (markets.status === 'rejected' || markets.value.markets.length < 12)
+    failures.push('Growth Agent market scan incomplete');
   if (audit.status === 'rejected' || !audit.value.persisted) failures.push('Security scan failed');
   else
     for (const check of audit.value.checks) if (check.status !== 'pass') failures.push(check.title);

@@ -35,3 +35,11 @@ Apply mobile repository migrations 0023–0027 after the portal tables. The remo
 - The portal refreshes sales data and audits daily. Postgres monitors database health every 15 minutes and reconciles push tickets every five minutes. Ticket acceptance is distinct from device receipt.
 - The release screen shows Apple data. Vercel, Expo and App Store Connect handle binary release, deployment and hosting rollback under their own authenticated sessions. In-app restore applies only to remote configuration.
 - Revenue charts cover recorded INR sales and refunds. Sandbox transactions and foreign currencies are excluded. Physical device and payment tests require a separate controlled test session.
+
+## Growth Agent
+
+Apply supabase/growth.sql for private reports, aggregate conversation counts and public store releases. The daily Vercel monitor samples up to 20 search results in each of 12 storefronts. Search results can include adjacent social apps, vary by market and omit important releases. New app versions are research leads only.
+
+The local Codex schedule is separate from Vercel. It runs at 09:00 Asia/Kolkata on the owner’s device. It uses the authenticated Supabase CLI linked to the sibling mobile checkout. Run `node scripts/growth-brief.cjs context` to read recent reports and sampled releases. Publish a private report with `node scripts/growth-brief.cjs publish <json-file>`. Required fields are date (YYYY-MM-DD), title, summary and ideas. Each idea includes name, market, signal, test, measure, source and a direct HTTPS url. Publishing twice on the same day replaces that date's entry.
+
+The first-week metric counts active profiles aged 7–35 days with a reciprocal conversation within seven days of registration. It includes possible test accounts. The report uses aggregate numbers only.
