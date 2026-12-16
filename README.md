@@ -40,6 +40,12 @@ Apply mobile repository migrations 0023–0027 after the portal tables. The remo
 
 Apply supabase/growth.sql for private reports, aggregate conversation counts and public store releases. The daily Vercel monitor samples up to 20 search results in each of 12 storefronts. Search results can include adjacent social apps, vary by market and omit important releases. New app versions are research leads only.
 
-The local Codex schedule is separate from Vercel. It runs at 09:00 Asia/Kolkata on the owner’s device. It uses the authenticated Supabase CLI linked to the sibling mobile checkout. Run `node scripts/growth-brief.cjs context` to read recent reports and sampled releases. Publish a private report with `node scripts/growth-brief.cjs publish <json-file>`. Required fields are date (YYYY-MM-DD), title, summary and ideas. Each idea includes name, market, signal, test, measure, source and a direct HTTPS url. Publishing twice on the same day replaces that date's entry.
+The private dashboard runs independently of the owner’s Mac. After growth.sql, apply growth-cloud.sql and growth-rank.sql. Match the Vercel GROWTH_JOB_SECRET to the Vault secret nm_growth_automation_v1. Deploy the growth-rank Edge Function and the admin routes before applying growth-schedule.sql. Keep all credentials server-side.
+
+Supabase starts preparation at 08:15 IST and retries at 08:35, 08:50 and 08:57. At 09:00 it publishes once per India date. The guard checks every ten minutes after publication time, retries missing reports and flags fallback reports. Inspect growth_drafts for method, diagnostic and timestamps. The model ranks existing experiments against news headlines and release notes. Treat the ideas as tests to run. Keyword matching provides a fallback.
+
+## Push delivery
+
+Apply push-authorized.sql after configuring the same signing secret. Delivery requires expo_push_access_token in Supabase Vault. The queue carries a signed job reference. The relay claims the payload once. The readiness check confirms secret presence only. Verify Expo ticket and receipt status separately.
 
 The first-week metric counts active profiles aged 7–35 days with a reciprocal conversation within seven days of registration. It includes possible test accounts. The report uses aggregate numbers only.

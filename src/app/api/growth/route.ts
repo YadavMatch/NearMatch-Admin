@@ -7,7 +7,7 @@ export async function GET() {
   const [briefs, scans, apps, metrics] = await Promise.all([
     db
       .from('growth_briefs')
-      .select('report_date,title,summary,ideas')
+      .select('report_date,title,summary,ideas,method,created_at')
       .order('report_date', { ascending: false })
       .limit(30),
     db.from('growth_scans').select('*').order('day', { ascending: false }).limit(1),

@@ -9,7 +9,14 @@ type Idea = {
   source: string;
   url: string;
 };
-type Brief = { title: string; summary: string; report_date: string; ideas: Idea[] };
+type Brief = {
+  method?: string;
+  created_at: string;
+  title: string;
+  summary: string;
+  report_date: string;
+  ideas: Idea[];
+};
 type Release = {
   app_id: number;
   market: string;
@@ -36,16 +43,32 @@ export function Growth() {
     [search, query] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/growth', { cache: 'no-store', signal: controller.signal })
-      .then((r) => {
-        if (!r.ok) throw Error();
-        return r.json();
-      })
-      .then(set)
-      .catch(() => {
-        if (!controller.signal.aborted) fail(true);
-      });
-    return () => controller.abort();
+    const refresh = () =>
+      fetch('/api/growth', { cache: 'no-store', signal: controller.signal })
+        .then((r) => {
+          if (!r.ok) throw Error();
+          return r.json();
+        })
+        .then((data) => {
+          set(data);
+          fail(false);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) fail(true);
+        });
+    void refresh();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh();
+    }, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      controller.abort();
+    };
   }, []);
   if (!report)
     return (
@@ -113,6 +136,16 @@ export function Growth() {
               ))}
             </select>
           </div>
+          <p className="text-xs text-zinc-400">
+            {brief.method === 'ai'
+              ? 'Cloud research'
+              : brief.method === 'fallback'
+                ? 'Fallback brief'
+                : 'Research archive'}{' '}
+            · {new Date(brief.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+            · Scheduled daily at 9 AM IST
+          </p>
+          {error && <p role="alert">Refresh failed. Showing the last saved brief.</p>}
           <h2 className="text-2xl font-semibold text-white">{brief.title}</h2>
           <p className="max-w-3xl leading-relaxed">{brief.summary}</p>
           {brief.ideas.map((idea, i) => (

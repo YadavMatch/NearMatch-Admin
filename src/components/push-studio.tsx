@@ -52,11 +52,13 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 export function PushStudio({
+  authorized,
   ready,
   campaigns,
   templates,
   deliveries,
 }: {
+  authorized: boolean;
   ready: boolean;
   campaigns: PushCampaignRow[];
   templates: PushTemplateRow[];
@@ -209,7 +211,7 @@ export function PushStudio({
     }
     setFeedback({
       ok: true,
-      message: `Dispatched "${data.result?.title ?? previewTitle}" → ${data.result?.delivered ?? 0}/${data.result?.recipients ?? 0} device(s).`,
+      message: `Queued "${data.result?.title ?? previewTitle}" for ${data.result?.recipients ?? 0} device(s). Check acceptance in dispatch history.`,
     });
     setCustomTitle('');
     setCustomBody('');
@@ -235,12 +237,12 @@ export function PushStudio({
             </div>
             <span
               className={`rounded-full px-2.5 py-1 text-[11px] font-mono ${
-                ready && active && cadence !== 'one_time'
+                ready && authorized && active && cadence !== 'one_time'
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
               }`}
             >
-              {ready
+              {ready && !authorized ? 'PAUSED · CHECK EXPO TOKEN' : ready
                 ? active && cadence !== 'one_time'
                   ? 'AUTOMATION ON'
                   : 'PAUSED'
@@ -304,7 +306,7 @@ export function PushStudio({
 
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={!ready || !authorized || busy !== null}
                 onClick={sendNow}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#d1674a] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#dc7458] disabled:opacity-50"
               >

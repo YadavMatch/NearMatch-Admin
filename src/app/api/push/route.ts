@@ -108,6 +108,25 @@ export async function POST(req: Request) {
     if (!body.campaignId || !['all', 'free', 'premium', 'inactive_3d'].includes(body.audience)) {
       return NextResponse.json({ error: 'Select a valid audience.' }, { status: 400 });
     }
+    if (body.action === 'send_now') {
+      const { data, error } = await admin.rpc('send_manual_campaign', {
+        manual_id: body.campaignId,
+        segment: body.audience,
+        custom_title: body.title?.trim() || null,
+        custom_body: body.bodyText?.trim() || null,
+      });
+      if (error || !data?.queued)
+        return NextResponse.json(
+          {
+            error:
+              data?.reason === 'missing_expo_token'
+                ? 'Expo push credential unavailable. No notification sent.'
+                : 'Campaign not queued. Check recipients and settings.',
+          },
+          { status: 409 },
+        );
+      return NextResponse.json({ ok: true, result: data });
+    }
     const secret = process.env.PUSH_DISPATCH_SECRET;
     if (!secret)
       return NextResponse.json({ error: 'Dispatch secret unavailable' }, { status: 503 });

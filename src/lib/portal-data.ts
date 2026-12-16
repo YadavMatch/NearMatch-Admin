@@ -102,6 +102,7 @@ export type PortalSnapshot = {
     subscriptionEventsTableReady: boolean;
     systemEventsTableReady: boolean;
     securityAuditsTableReady: boolean;
+    pushAuthorized: boolean;
     pushCampaignsTableReady: boolean;
     appStoreApi: boolean;
     githubApi: boolean;
@@ -214,6 +215,7 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
       subscriptionEventsTableReady: false,
       systemEventsTableReady: false,
       securityAuditsTableReady: false,
+      pushAuthorized: false,
       pushCampaignsTableReady: false,
       appStoreApi: appStore.configured,
       githubApi: releases.connected,
@@ -582,6 +584,7 @@ export async function loadPortalSnapshot(): Promise<PortalSnapshot> {
 
     if (!pushCampaignsRes.error && Array.isArray(pushCampaignsRes.data)) {
       base.integrations.pushCampaignsTableReady = true;
+      base.integrations.pushAuthorized = (await admin.rpc('expo_push_ready')).data === true;
       base.pushCampaigns = (
         pushCampaignsRes.data as Array<{
           id: string;

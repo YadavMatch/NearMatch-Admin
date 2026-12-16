@@ -920,6 +920,7 @@ export function PortalShell({
             {activeTab === 'push' ? (
               <PushStudio
                 ready={snapshot.integrations.pushCampaignsTableReady}
+                authorized={snapshot.integrations.pushAuthorized}
                 campaigns={snapshot.pushCampaigns}
                 templates={snapshot.pushTemplates}
                 deliveries={snapshot.pushDeliveries}

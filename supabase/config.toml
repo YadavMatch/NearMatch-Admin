@@ -1,0 +1,4 @@
+project_id = "nearmatch-admin"
+[functions.growth-rank]
+verify_jwt = true
+entrypoint = "./functions/growth-rank/index.js"
