@@ -31,32 +31,33 @@ body {
   background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
 }
 
-/* Subtle horizontal telemetry scanline */
-@keyframes scanlineSweep {
-  0% {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  15% {
-    opacity: 0.35;
-  }
-  85% {
-    opacity: 0.35;
-  }
-  100% {
-    transform: translateY(100vh);
-    opacity: 0;
-  }
-}
-
-.scanline-beam {
+.eng-grid { isolation: isolate; }
+.ambient-waves {
   position: fixed;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, rgba(209, 103, 74, 0.55), rgba(56, 189, 248, 0.45), transparent);
+  inset: 0;
+  overflow: hidden;
   pointer-events: none;
-  z-index: 40;
-  animation: scanlineSweep 9s linear infinite;
+  z-index: -1;
+}
+.ambient-waves svg {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  background: radial-gradient(ellipse at 23% 30%, #d1674a19, transparent 36%);
+}
+.ambient-waves svg + svg {
+  scale: -1 1;
+  top: 0;
+  background: radial-gradient(ellipse at 22% 37%, #38bdf817, transparent 39%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ambient-waves svg { animation: wave-drift 16s ease-in-out infinite alternate; }
+  .ambient-waves svg + svg { animation-duration: 21s; animation-delay: -10s; }
+}
+@keyframes wave-drift {
+  from { transform: translate(-7%, -5%) rotate(-4deg); }
+  to { transform: translate(7%, 5%) rotate(4deg); }
 }
 
 @keyframes radarSpin {

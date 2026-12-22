@@ -19,7 +19,6 @@ import {
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
 
-import { ConstellationCanvas } from '@/components/constellation-canvas';
 
 type DirectorProfile = {
   fullName: string;
@@ -190,22 +189,6 @@ export default function DirectorPortfolioPage() {
 
   return (
     <main className="min-h-screen relative overflow-hidden">
-      {/* Interactive 60fps cursor-reactive constellation field */}
-      <ConstellationCanvas accentHex="#d1674a" />
-      {/* Ambient cinematic aurora orbs */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <motion.div
-          animate={{ x: [0, 40, -20, 0], y: [0, -30, 20, 0] }}
-          transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -top-32 -left-24 h-[460px] w-[460px] rounded-full bg-[#d1674a]/15 blur-[130px]"
-        />
-        <motion.div
-          animate={{ x: [0, -35, 25, 0], y: [0, 25, -20, 0] }}
-          transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1/3 -right-32 h-[420px] w-[420px] rounded-full bg-sky-500/10 blur-[140px]"
-        />
-      </div>
-
       <div className="relative z-10 max-w-6xl mx-auto px-6 py-8 lg:py-12 space-y-12">
         {/* Top Bar */}
         <header className="flex flex-wrap items-center justify-between gap-4">
