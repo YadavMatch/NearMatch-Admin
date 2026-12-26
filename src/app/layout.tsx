@@ -1,4 +1,4 @@
-import { AmbientWaves } from '@/components/ambient-waves';
+import { Eclipse } from '@/components/eclipse';
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
 import type { ReactNode } from 'react';
@@ -28,7 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
       <body className="min-h-screen font-sans eng-grid selection:bg-[#d1674a]/30 selection:text-white">
-        <AmbientWaves />
+        <Eclipse />
         {children}
       </body>
     </html>

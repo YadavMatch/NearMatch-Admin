@@ -20,44 +20,95 @@ body {
   overflow-x: hidden;
 }
 
-/* Authentic dark telemetry grid with subtle animated ambient aura */
-.eng-grid {
-  background-color: var(--bg-canvas);
-  background-image:
-    radial-gradient(circle at 14% 0%, rgba(209, 103, 74, 0.14), transparent 36%),
-    radial-gradient(circle at 86% 6%, rgba(56, 189, 248, 0.08), transparent 30%),
-    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
-}
-
 .eng-grid { isolation: isolate; }
-.ambient-waves {
+.eclipse {
   position: fixed;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
   z-index: -1;
+  background:
+    radial-gradient(ellipse at 88% 16%, #213e7477, transparent 39%),
+    radial-gradient(ellipse at 15% 78%, #8b342944, transparent 42%),
+    linear-gradient(145deg, #050912, #100e20 49%, #050811 80%);
 }
-.ambient-waves svg {
+.stardust {
   position: absolute;
-  inset: -15%;
-  width: 130%;
-  height: 130%;
-  background: radial-gradient(ellipse at 23% 30%, #d1674a19, transparent 36%);
+  width: 1px;
+  height: 1px;
+  border-radius: 50%;
 }
-.ambient-waves svg + svg {
-  scale: -1 1;
-  top: 0;
-  background: radial-gradient(ellipse at 22% 37%, #38bdf817, transparent 39%);
+.stardust.bright {
+  width: 2px;
+  height: 2px;
+  filter: drop-shadow(0 0 3px #94caff);
 }
+.copper-world, .blue-moon {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.copper-world {
+  width: 82vmax;
+  left: -37vmax;
+  bottom: -48vmax;
+  background: radial-gradient(circle at 79% 9%, #4b2527, #1b111d 13%, #060812 34%);
+  box-shadow: inset -0.5vmax 0.6vmax 2vmax #ff763549,
+    inset -1px 2px 4px #ffce98, 0 -1px 4px #fff1c8,
+    0 -4px 18px #ff7029, 0 -1vmax 6vmax #ed572674, 0 -3vmax 14vmax #ea572e44;
+}
+.copper-world::before {
+  content: '';
+  position: absolute;
+  left: 75%;
+  top: 6.7%;
+  width: 42%;
+  height: 18%;
+  transform: translate(-50%, -50%) rotate(30deg);
+  background: radial-gradient(ellipse, #fffbe9 0.6%, #ffc57888 4%, #ff6a2226 24%, transparent 67%);
+}
+.copper-world::after {
+  content: '';
+  position: absolute;
+  left: 49%;
+  top: 6.7%;
+  width: 52%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #ffc88144 35%, white, #ffc88144 65%, transparent);
+}
+.blue-moon {
+  width: clamp(100px, 17vmax, 360px);
+  right: 5%;
+  top: 7%;
+  background: radial-gradient(circle at 21% 84%, #263c66, #101a33 26%, #080b18 65%);
+  box-shadow: inset 3px -3px 5px #cbf4ff, inset 9px -9px 18px #5195f4aa,
+    -6px 7px 24px #428bff47, -16px 14px 80px #4081fb40;
+}
+.meteor {
+  position: absolute;
+  top: 5%;
+  left: 35%;
+  height: 1px;
+  width: 12vmin;
+  opacity: 0;
+  background: linear-gradient(90deg, white, transparent);
+}
+.meteor.second { left: 94%; top: 53%; }
 @media (prefers-reduced-motion: no-preference) {
-  .ambient-waves svg { animation: wave-drift 16s ease-in-out infinite alternate; }
-  .ambient-waves svg + svg { animation-duration: 21s; animation-delay: -10s; }
+  .stardust { animation: sky-drift 45s ease-in-out infinite alternate; }
+  .stardust.bright { animation-duration: 24s; }
+  .blue-moon { animation: moon-rise 14s ease-in-out infinite alternate; }
+  .copper-world { animation: sunrise 18s ease-in-out infinite alternate; }
+  .meteor { animation: shooting-star 11s linear infinite -0.6s; }
+  .meteor.second { animation-delay: -6s; }
 }
-@keyframes wave-drift {
-  from { transform: translate(-7%, -5%) rotate(-4deg); }
-  to { transform: translate(7%, 5%) rotate(4deg); }
+@keyframes sky-drift { to { transform: translate(-5vw,-4vh); opacity: .54; } }
+@keyframes moon-rise { to { transform: translate(-2vw,3vh) rotate(-14deg); } }
+@keyframes sunrise { to { transform: translateY(-3vh) rotate(-6deg); } }
+@keyframes shooting-star {
+  0% { transform: rotate(-32deg); opacity: 0; }
+  3% { opacity: .85; }
+  12%, 100% { transform: translate(-32vmin,20vmin) rotate(-32deg); opacity: 0; }
 }
 
 @keyframes radarSpin {
