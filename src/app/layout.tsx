@@ -21,6 +21,9 @@ export const metadata: Metadata = {
   title: 'NearMatch Admin — Owner Command Portal',
   description:
     'Private owner engineering dashboard for NearMatch analytics, subscribers, reviews, complaints, live config, and release history.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: { capable: true, title: 'NM Admin', statusBarStyle: 'black' },
+  icons: { apple: '/admin-180.png', icon: '/admin-192.png' },
   robots: { index: false, follow: false },
 };
 

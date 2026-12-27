@@ -179,12 +179,12 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
+    <main className="min-h-screen flex items-center justify-center p-3 sm:p-6">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28, ease: 'easeOut' }}
-        className="w-full max-w-md eng-card rounded-2xl p-8 shadow-2xl space-y-6"
+        className="w-full max-w-md eng-card rounded-2xl p-4 sm:p-8 shadow-2xl space-y-6"
       >
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -314,7 +314,7 @@ export default function LoginPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-6 gap-2.5">
+              <div className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
                 {digits.map((digit, idx) => (
                   <input
                     key={idx}
