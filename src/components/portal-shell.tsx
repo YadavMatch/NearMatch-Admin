@@ -1,5 +1,6 @@
 'use client';
 
+import { SubscriberList, due } from './subscriber-list';
 import { Growth } from './growth';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -107,8 +108,10 @@ export function PortalShell({
   const [activeTab, setActiveTab] = useState<NavKey>('overview');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Subscriber filter
-  const [subFilter, setSubFilter] = useState<'all' | 'active' | 'expired' | 'free'>('all');
+  const [initialSoon,setSoon]=useState(false);
+  const now=Date.parse(snapshot.generatedAt);
+  const soon=snapshot.subscribers.filter(r=>due(r,now,7)).length;
+
 
   // Complaints actions
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
@@ -131,11 +134,6 @@ export function PortalShell({
   const [changeSummary, setChangeSummary] = useState('');
   const [deployBusy, setDeployBusy] = useState(false);
   const [deployStatus, setDeployStatus] = useState<{ ok: boolean; message: string } | null>(null);
-
-  const filteredSubscribers = useMemo(() => {
-    if (subFilter === 'all') return snapshot.subscribers;
-    return snapshot.subscribers.filter((s) => s.status === subFilter);
-  }, [snapshot.subscribers, subFilter]);
 
   const filteredEvents = useMemo(() => {
     if (eventFilter === 'all') return snapshot.systemEvents.filter((e) => !e.resolved);
@@ -285,7 +283,7 @@ export function PortalShell({
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setActiveTab(item.key)}
+                  onClick={() => {setSoon(false);setActiveTab(item.key)}}
                   className={`relative w-full flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
                     isActive
                       ? 'text-zinc-50'
@@ -405,6 +403,7 @@ export function PortalShell({
             {activeTab === 'growth' && <Growth key={snapshot.generatedAt} />}
             {activeTab === 'overview' ? (
               <>
+                <button className="eng-card rounded-xl p-4 w-full flex justify-between gap-3 text-sm text-left" onClick={()=>{setSoon(true);setActiveTab('subscribers')}}><span>Premium terms ending within 7 days · <strong className="text-amber-300">{soon}</strong></span><span>View subscribers →</span></button>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                   <KpiCard
                     label="Registered Profiles"
@@ -606,92 +605,8 @@ export function PortalShell({
                   />
                 </div>
 
+                <SubscriberList rows={snapshot.subscribers} now={now} initialSoon={initialSoon} />
                 <Revenue days={snapshot.revenueDays} />
-                <div className="eng-card rounded-2xl p-6 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                    <div>
-                      <h2 className="text-base font-semibold text-zinc-100">Subscriber Ledger</h2>
-                      <p className="text-xs text-zinc-400 mt-0.5">
-                        Recorded start, expiry, store and net INR sales per active profile
-                      </p>
-                    </div>
-                    <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950/80 p-1 gap-1">
-                      {(['all', 'active', 'expired', 'free'] as const).map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          onClick={() => setSubFilter(f)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
-                            subFilter === f
-                              ? 'bg-zinc-800 text-white'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          {f}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {filteredSubscribers.length === 0 ? (
-                    <EmptyPanel
-                      title="No subscriber records in this view yet"
-                      description="Once Premium products are live in App Store Connect group 22678445 and synced via RevenueCat / StoreKit webhooks, every subscriber's start date, expiry date, and INR revenue appears here automatically."
-                    />
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-sm">
-                        <thead>
-                          <tr className="border-b border-zinc-800 text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-                            <th className="py-3 pr-4">Member</th>
-                            <th className="py-3 pr-4">Status</th>
-                            <th className="py-3 pr-4">Store</th>
-                            <th className="py-3 pr-4">Started</th>
-                            <th className="py-3 pr-4">Active Until</th>
-                            <th className="py-3 text-right">Revenue</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-800/60">
-                          {filteredSubscribers.map((sub) => (
-                            <tr key={sub.userId} className="hover:bg-zinc-900/40 transition-colors">
-                              <td className="py-3.5 pr-4">
-                                <div className="font-medium text-zinc-100">{sub.name}</div>
-                                <div className="text-[11px] font-mono text-zinc-500">
-                                  {sub.userId.slice(0, 12)}…
-                                </div>
-                              </td>
-                              <td className="py-3.5 pr-4">
-                                <span
-                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-mono capitalize ${
-                                    sub.status === 'active'
-                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                      : sub.status === 'expired'
-                                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                                        : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
-                                  }`}
-                                >
-                                  {sub.status}
-                                </span>
-                              </td>
-                              <td className="py-3.5 pr-4 font-mono text-xs text-zinc-300">
-                                {sub.store ?? '—'}
-                              </td>
-                              <td className="py-3.5 pr-4 font-mono text-xs text-zinc-300 tabular-nums">
-                                {formatDate(sub.startedAt)}
-                              </td>
-                              <td className="py-3.5 pr-4 font-mono text-xs text-zinc-300 tabular-nums">
-                                {formatDate(sub.expiresAt)}
-                              </td>
-                              <td className="py-3.5 text-right font-mono text-xs text-zinc-100 tabular-nums">
-                                {formatInr(sub.revenueInr)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
               </div>
             ) : null}
 
