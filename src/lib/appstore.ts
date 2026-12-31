@@ -294,3 +294,25 @@ export async function appleAction(reviewId?: string, reply?: string) {
     ]),
   };
 }
+
+export async function appleReviewStatus() {
+  const { token, appId } = appleSession();
+  if (appId !== '6840116941') throw Error('Unexpected Apple app');
+  const response = await fetch(
+    'https://api.appstoreconnect.apple.com/v1/apps/' + appId +
+      '/appStoreVersions?filter[platform]=IOS&filter[versionString]=1.3.0&include=build',
+    { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store',
+      redirect: 'error', signal: AbortSignal.timeout(8500) },
+  );
+  if (!response.ok) throw Error('Apple lookup failed');
+  const { data, included } = await response.json();
+  const version = data?.[0];
+  const attrs = version?.attributes;
+  if (data?.length !== 1 || attrs?.versionString !== '1.3.0' || attrs.platform !== 'IOS' ||
+      !attrs.appStoreState || !attrs.releaseType) throw Error('Incomplete Apple version');
+  const id = version.relationships?.build?.data?.id;
+  const build = included?.find((row: { id: string }) => row.id === id)?.attributes;
+  if (id && (!build?.version || !build.processingState)) throw Error('Missing build data');
+  return { review_state: attrs.appStoreState, release_mode: attrs.releaseType,
+    build_number: build?.version ?? 'unassigned', processing: build?.processingState ?? 'NONE' };
+}
